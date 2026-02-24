@@ -1,0 +1,19 @@
+{{define "content"}}
+<div class="movies-grid" id="moviesGrid">
+    {{range .Content}}
+    <div class="movie-card" onclick="playMovie({{.ID}})">
+        <img src="{{if .ThumbnailURL}}{{.ThumbnailURL}}{{else}}https://via.placeholder.com/300x450?text={{.Title}}{{end}}"
+             alt="{{.Title}}"
+             class="movie-poster">
+        <div class="movie-info">
+            <div class="movie-title">{{.Title}}</div>
+            <div class="movie-meta">
+                <span>{{if .ReleaseYear}}{{.ReleaseYear}}{{else}}N/A{{end}}</span>
+                <span>★ {{if .IMDBRating}}{{printf "%.1f" .IMDBRating}}{{else}}N/A{{end}}</span>
+            </div>
+            <div class="movie-description">{{.Description}}</div>
+        </div>
+    </div>
+    {{end}}
+</div>
+{{end}}
