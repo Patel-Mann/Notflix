@@ -59,7 +59,7 @@ func ServeThumbnail(w http.ResponseWriter, thumbnailPath string) {
 }
 
 func ServeVideo(w http.ResponseWriter, r *http.Request, videoURL string) {
-	filePath := filepath.Join("Data", videoURL)
+	filePath := filepath.Join("../data", videoURL)
 
 	// Resolve symlink
 	realPath, err := filepath.EvalSymlinks(filePath)
