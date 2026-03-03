@@ -21,7 +21,26 @@ func SearchContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	RespondWithSuccess(w, http.StatusOK, "", content)
+	// Convert to list item to exclude video_url and trailer_url
+	list := make([]ContentListItem, len(content))
+	for i, c := range content {
+		list[i] = ContentListItem{
+			ID:              c.ID,
+			Title:           c.Title,
+			Description:     c.Description,
+			Type:            c.Type,
+			ReleaseYear:     c.ReleaseYear,
+			DurationMinutes: c.DurationMinutes,
+			Rating:          c.Rating,
+			IMDBRating:      c.IMDBRating,
+			ThumbnailURL:    c.ThumbnailURL,
+			IsFeatured:      c.IsFeatured,
+			ViewCount:       c.ViewCount,
+			Genres:          c.Genres,
+		}
+	}
+
+	RespondWithSuccess(w, http.StatusOK, "", list)
 }
 
 // GetStats retrieves application statistics

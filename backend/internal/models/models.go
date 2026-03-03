@@ -5,16 +5,15 @@ import (
 )
 
 type User struct {
-	ID               uint       `gorm:"primaryKey" json:"id"`
-	Email            string     `gorm:"uniqueIndex;size:255;not null" json:"email"`
-	PasswordHash     string     `gorm:"column:password_hash;size:255;not null" json:"-"`
-	FullName         string     `gorm:"size:100;not null" json:"full_name"`
-	IsAdmin          bool       `gorm:"default:false" json:"is_admin"`
-	IsActive         bool       `gorm:"default:true" json:"is_active"`
-	CreatedAt        time.Time  `json:"created_at"`
-	LastLogin        *time.Time `json:"last_login"`
-	Profiles         []Profile  `gorm:"foreignKey:UserID" json:"profiles,omitempty"`
-	SubscriptionType string     `gorm:"column:subscription_type;size:50" json:"subscription_type"`
+	ID           uint       `gorm:"primaryKey" json:"id"`
+	Email        string     `gorm:"uniqueIndex;size:255;not null" json:"email"`
+	PasswordHash string     `gorm:"column:password_hash;size:255;not null" json:"-"`
+	FullName     string     `gorm:"size:100;not null" json:"full_name"`
+	IsAdmin      bool       `gorm:"default:false" json:"is_admin"`
+	IsActive     bool       `gorm:"default:true" json:"is_active"`
+	CreatedAt    time.Time  `json:"created_at"`
+	LastLogin    *time.Time `json:"last_login"`
+	Profiles     []Profile  `gorm:"foreignKey:UserID" json:"profiles,omitempty"`
 }
 
 func (User) TableName() string {

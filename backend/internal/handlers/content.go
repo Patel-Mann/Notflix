@@ -10,6 +10,21 @@ import (
 	"github.com/patel-mann/notflix/backend/internal/utils"
 )
 
+type ContentListItem struct {
+	ID              uint           `json:"id"`
+	Title           string         `json:"title"`
+	Description     string         `json:"description"`
+	Type            string         `json:"type"`
+	ReleaseYear     *int           `json:"release_year"`
+	DurationMinutes *int           `json:"duration_minutes"`
+	Rating          string         `json:"rating"`
+	IMDBRating      *float64       `json:"imdb_rating"`
+	ThumbnailURL    string         `json:"thumbnail_url"`
+	IsFeatured      bool           `json:"is_featured"`
+	ViewCount       int            `json:"view_count"`
+	Genres          []models.Genre `json:"genres"`
+}
+
 // GetAllContent retrieves all content with optional filters
 func GetAllContent(w http.ResponseWriter, r *http.Request) {
 	limit := r.URL.Query().Get("limit")
@@ -47,7 +62,26 @@ func GetAllContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	RespondWithSuccess(w, http.StatusOK, "", content)
+	// Convert to list item to exclude video_url and trailer_url
+	list := make([]ContentListItem, len(content))
+	for i, c := range content {
+		list[i] = ContentListItem{
+			ID:              c.ID,
+			Title:           c.Title,
+			Description:     c.Description,
+			Type:            c.Type,
+			ReleaseYear:     c.ReleaseYear,
+			DurationMinutes: c.DurationMinutes,
+			Rating:          c.Rating,
+			IMDBRating:      c.IMDBRating,
+			ThumbnailURL:    c.ThumbnailURL,
+			IsFeatured:      c.IsFeatured,
+			ViewCount:       c.ViewCount,
+			Genres:          c.Genres,
+		}
+	}
+
+	RespondWithSuccess(w, http.StatusOK, "", list)
 }
 
 // GetContentByID retrieves a single content item
