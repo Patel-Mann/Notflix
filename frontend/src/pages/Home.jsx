@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import * as api from '../services/api';
@@ -65,6 +65,21 @@ export const Home = () => {
     }
   };
 
+  const genres = useMemo(() => {
+    const genreMap = {};
+    content.forEach((item) => {
+      if (item.genres) {
+        item.genres.forEach((g) => {
+          if (!genreMap[g.id]) {
+            genreMap[g.id] = { id: g.id, name: g.name, items: [] };
+          }
+          genreMap[g.id].items.push(item);
+        });
+      }
+    });
+    return Object.values(genreMap).slice(0, 6);
+  }, [content]);
+
   const heroItem = content[heroIndex];
   const regular = content.slice(1);
 
@@ -77,7 +92,6 @@ export const Home = () => {
           <Link to="/" className={`nav-link ${filter === '' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); setFilter(''); }}>Home</Link>
           <a href="#" className={`nav-link ${filter === 'movie' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); setFilter('movie'); }}>Movies</a>
           <a href="#" className={`nav-link ${filter === 'series' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); setFilter('series'); }}>TV Shows</a>
-          <a href="#" className="nav-link" onClick={(e) => { e.preventDefault(); navigate('/profile'); }}>My Library</a>
         </div>
         <div className="nav-right">
           <div className="nav-search">
@@ -90,7 +104,7 @@ export const Home = () => {
               onKeyDown={handleSearch}
             />
           </div>
-          <div className="nav-avatar" onClick={handleLogout}>
+          <div className="nav-avatar" onClick={() => navigate('/profile')}>
             <svg viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
           </div>
         </div>
@@ -140,8 +154,41 @@ export const Home = () => {
           </section>
         )}
 
-        {/* Content Sections */}
-        {!loading && content.length > 0 && (
+        {/* Genre Sections */}
+        {!loading && genres.length > 0 && (
+          <>
+            {genres.map((genre) => (
+              <section key={genre.id} className="section">
+                <div className="sec-head">
+                  <h2 className="sec-title">{genre.name}</h2>
+                </div>
+                <div className="card-row">
+                  {genre.items.slice(0, 8).map((item) => (
+                    <div 
+                      key={item.id} 
+                      className="card"
+                      onClick={() => navigate(`/content/${item.id}`)}
+                    >
+                      <div className="card-img">
+                        {item.thumbnail_url ? (
+                          <img src={api.getThumbnailUrl(item.thumbnail_url)} alt={item.title} />
+                        ) : (
+                          <div style={{ width: '100%', height: '100%', background: getBackdrop(item, item.id) }}></div>
+                        )}
+                      </div>
+                      <div className="card-play-pill">
+                        <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ))}
+          </>
+        )}
+
+        {/* Fallback if no genres */}
+        {!loading && content.length > 0 && genres.length === 0 && (
           <section className="section">
             <div className="sec-head">
               <h2 className="sec-title">
