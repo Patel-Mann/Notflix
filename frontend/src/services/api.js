@@ -107,11 +107,6 @@ export const getGenres = async () => {
   return handleResponse(response);
 };
 
-export const getContentByGenre = async (genreId, limit = 20) => {
-  const response = await fetch(`${API_BASE}/content?genre_id=${genreId}&limit=${limit}`);
-  return handleResponse(response);
-};
-
 export const createGenre = async (data) => {
   const response = await fetch(`${API_BASE}/genres`, {
     method: 'POST',
