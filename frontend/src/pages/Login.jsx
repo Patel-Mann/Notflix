@@ -29,7 +29,6 @@ export const Login = () => {
       <div className="auth-box">
         <div className="auth-brand">
           <span>Notflix</span>
-          <div className="auth-dot"></div>
         </div>
         <div className="auth-title">Welcome back</div>
         
