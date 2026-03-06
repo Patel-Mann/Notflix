@@ -2,7 +2,7 @@ const API_BASE = 'http://localhost:8080/api';
 const API_HOST = 'http://localhost:8080';
 
 export const getStreamUrl = (id) => `${API_HOST}/stream/${id}`;
-export const getThumbnailUrl = (path) => path ? `${API_HOST}/thumbnail${path}` : '';
+export const getThumbnailUrl = (path) => path ? `${API_HOST}/thumbnail/${path}` : '';
 
 const getAuthHeaders = () => {
   const token = localStorage.getItem('token');

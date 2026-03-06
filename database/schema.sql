@@ -130,3 +130,10 @@ INSERT INTO genres (name, slug, description) VALUES
 ('Crime', 'crime', 'Crime-related stories and investigations'),
 ('Fantasy', 'fantasy', 'Magical and imaginative worlds'),
 ('Adventure', 'adventure', 'Exciting journeys and quests');
+
+-- Insert demo content
+INSERT INTO content (title, description, type, release_year, duration_minutes, rating, imdb_rating, thumbnail_url, video_url, is_featured, view_count) VALUES 
+('Agent 327: Operation Barbershop', 'Agent 327 is sent to a clandestine rendezvous in Rotterdam, Netherlands. After an altercation with an assassin, a routine mission becomes a matter of life and death.', 'movie', 2007, 4, 'R', 8.1, 'Agent_327_Operation_Barbershop/Agent_327_Operation_Barbershop.jpg', 'Agent_327_Operation_Barbershop/Agent_327_Operation_Barbershop.mp4', true, 0);
+
+-- Link Animation genre to demo content (Animation = id 9)
+INSERT INTO content_genres (content_id, genre_id) VALUES (1, 9);
