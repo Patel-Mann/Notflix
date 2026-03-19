@@ -1,4 +1,4 @@
-package utils
+package streaming
 
 import (
 	"io"
@@ -8,12 +8,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/patel-mann/notflix/backend/db"
 )
 
 func ServeThumbnail(w http.ResponseWriter, thumbnailPath string) {
-	filePath := filepath.Join("../data", thumbnailPath) //TODO: Handle the path properly, implement TMDB api
+	filePath := filepath.Join("../data", thumbnailPath)
 
-	// Resolve symlink
 	realPath, err := filepath.EvalSymlinks(filePath)
 	if err != nil {
 		log.Println("Thumbnail not found:", filePath, err)
@@ -61,7 +62,6 @@ func ServeThumbnail(w http.ResponseWriter, thumbnailPath string) {
 func ServeVideo(w http.ResponseWriter, r *http.Request, videoURL string) {
 	filePath := filepath.Join("../data", videoURL)
 
-	// Resolve symlink
 	realPath, err := filepath.EvalSymlinks(filePath)
 	if err != nil {
 		log.Println("Video file not found:", filePath, err)
@@ -92,4 +92,13 @@ func ServeVideo(w http.ResponseWriter, r *http.Request, videoURL string) {
 	if err != nil {
 		log.Println("Error serving video:", err)
 	}
+}
+
+func GetVideoURL(contentID string) (string, error) {
+	var content db.Content
+	err := db.DB.Select("video_url").First(&content, contentID).Error
+	if err != nil {
+		return "", err
+	}
+	return content.VideoURL, nil
 }

@@ -6,79 +6,68 @@ import (
 
 	gorillaHandlers "github.com/gorilla/handlers"
 	"github.com/gorilla/mux"
-	"github.com/patel-mann/notflix/backend/internal/utils"
-
-	httpHandler "github.com/patel-mann/notflix/backend/internal/handlers"
+	"github.com/patel-mann/notflix/backend/auth"
+	"github.com/patel-mann/notflix/backend/db"
+	"github.com/patel-mann/notflix/backend/metadata"
+	"github.com/patel-mann/notflix/backend/streaming"
 )
 
 func main() {
-	utils.InitDB()
-	defer utils.CloseDB()
+	db.InitDB()
+	defer db.CloseDB()
 
 	router := mux.NewRouter()
 
-	// Static file serving
-	router.HandleFunc("/thumbnail/{path:.*}", httpHandler.ServeThumbnail)
-	router.HandleFunc("/stream/{id}", httpHandler.StreamVideo)
+	router.HandleFunc("/thumbnail/{path:.*}", streaming.ServeThumbnailImage)
+	router.HandleFunc("/stream/{id}", streaming.StreamVideo)
 
-	// API Routes
 	api := router.PathPrefix("/api").Subrouter()
 
-	// Auth
-	api.HandleFunc("/auth/register", httpHandler.Register).Methods("POST")
-	api.HandleFunc("/auth/login", httpHandler.Login).Methods("POST")
-	api.HandleFunc("/users/{id}", httpHandler.GetProfile).Methods("GET")
-	api.HandleFunc("/users/{id}", httpHandler.UpdateProfile).Methods("PUT")
+	api.HandleFunc("/auth/register", auth.Register).Methods("POST")
+	api.HandleFunc("/auth/login", auth.Login).Methods("POST")
 
-	// Profiles
-	api.HandleFunc("/users/{userId}/profiles", httpHandler.CreateProfile).Methods("POST")
-	api.HandleFunc("/users/{userId}/profiles", httpHandler.GetProfiles).Methods("GET")
-	api.HandleFunc("/profiles/{id}", httpHandler.UpdateProfileHandler).Methods("PUT")
-	api.HandleFunc("/profiles/{id}", httpHandler.DeleteProfile).Methods("DELETE")
+	api.HandleFunc("/users/{id}", metadata.GetUser).Methods("GET")
+	api.HandleFunc("/users/{id}", metadata.UpdateUser).Methods("PUT")
+	api.HandleFunc("/users/{userId}/profiles", metadata.CreateProfile).Methods("POST")
+	api.HandleFunc("/users/{userId}/profiles", metadata.GetProfiles).Methods("GET")
+	api.HandleFunc("/profiles/{id}", metadata.UpdateProfile).Methods("PUT")
+	api.HandleFunc("/profiles/{id}", metadata.DeleteProfile).Methods("DELETE")
 
-	// Content
-	api.HandleFunc("/content", httpHandler.GetAllContent).Methods("GET")
-	api.HandleFunc("/content", httpHandler.CreateContent).Methods("POST")
-	api.HandleFunc("/content/{id}", httpHandler.GetContentByID).Methods("GET")
-	api.HandleFunc("/content/{id}", httpHandler.UpdateContent).Methods("PUT")
-	api.HandleFunc("/content/{id}", httpHandler.DeleteContent).Methods("DELETE")
-	api.HandleFunc("/content/{id}/view", httpHandler.IncrementViewCount).Methods("POST")
+	api.HandleFunc("/media", metadata.GetAllContent).Methods("GET")
+	api.HandleFunc("/media/{id}", metadata.GetContentByID).Methods("GET")
+	api.HandleFunc("/content", metadata.GetAllContent).Methods("GET")
+	api.HandleFunc("/content", metadata.CreateContent).Methods("POST")
+	api.HandleFunc("/content/{id}", metadata.GetContentByID).Methods("GET")
+	api.HandleFunc("/content/{id}", metadata.UpdateContent).Methods("PUT")
+	api.HandleFunc("/content/{id}", metadata.DeleteContent).Methods("DELETE")
+	api.HandleFunc("/content/{id}/view", metadata.IncrementViewCount).Methods("POST")
 
-	// Genres
-	api.HandleFunc("/genres", httpHandler.GetAllGenres).Methods("GET")
-	api.HandleFunc("/genres", httpHandler.CreateGenre).Methods("POST")
-	api.HandleFunc("/genres/{id}", httpHandler.UpdateGenre).Methods("PUT")
-	api.HandleFunc("/genres/{id}", httpHandler.DeleteGenre).Methods("DELETE")
+	api.HandleFunc("/genres", metadata.GetAllGenres).Methods("GET")
+	api.HandleFunc("/genres", metadata.CreateGenre).Methods("POST")
+	api.HandleFunc("/genres/{id}", metadata.UpdateGenre).Methods("PUT")
+	api.HandleFunc("/genres/{id}", metadata.DeleteGenre).Methods("DELETE")
 
-	// Seasons
-	api.HandleFunc("/content/{contentId}/seasons", httpHandler.GetSeasons).Methods("GET")
-	api.HandleFunc("/content/{contentId}/seasons", httpHandler.CreateSeason).Methods("POST")
-	api.HandleFunc("/seasons/{id}", httpHandler.UpdateSeason).Methods("PUT")
-	api.HandleFunc("/seasons/{id}", httpHandler.DeleteSeason).Methods("DELETE")
+	api.HandleFunc("/content/{contentId}/seasons", metadata.GetSeasons).Methods("GET")
+	api.HandleFunc("/content/{contentId}/seasons", metadata.CreateSeason).Methods("POST")
+	api.HandleFunc("/seasons/{id}", metadata.UpdateSeason).Methods("PUT")
+	api.HandleFunc("/seasons/{id}", metadata.DeleteSeason).Methods("DELETE")
 
-	// Episodes
-	api.HandleFunc("/seasons/{seasonId}/episodes", httpHandler.GetEpisodes).Methods("GET")
-	api.HandleFunc("/seasons/{seasonId}/episodes", httpHandler.CreateEpisode).Methods("POST")
-	api.HandleFunc("/episodes/{id}", httpHandler.UpdateEpisode).Methods("PUT")
-	api.HandleFunc("/episodes/{id}", httpHandler.DeleteEpisode).Methods("DELETE")
+	api.HandleFunc("/seasons/{seasonId}/episodes", metadata.GetEpisodes).Methods("GET")
+	api.HandleFunc("/seasons/{seasonId}/episodes", metadata.CreateEpisode).Methods("POST")
+	api.HandleFunc("/episodes/{id}", metadata.UpdateEpisode).Methods("PUT")
+	api.HandleFunc("/episodes/{id}", metadata.DeleteEpisode).Methods("DELETE")
 
-	// Favorites
-	api.HandleFunc("/favorites", httpHandler.AddToFavorites).Methods("POST")
-	api.HandleFunc("/favorites", httpHandler.GetFavorites).Methods("GET")
-	api.HandleFunc("/favorites/{id}", httpHandler.RemoveFromFavorites).Methods("DELETE")
+	api.HandleFunc("/favorites", metadata.AddToFavorites).Methods("POST")
+	api.HandleFunc("/favorites", metadata.GetFavorites).Methods("GET")
+	api.HandleFunc("/favorites/{id}", metadata.RemoveFromFavorites).Methods("DELETE")
 
-	// Watch History
-	api.HandleFunc("/watch-history", httpHandler.AddToWatchHistory).Methods("POST")
-	api.HandleFunc("/watch-history", httpHandler.GetWatchHistory).Methods("GET")
-	api.HandleFunc("/watch-history", httpHandler.ClearWatchHistory).Methods("DELETE")
+	api.HandleFunc("/watch-history", metadata.AddToWatchHistory).Methods("POST")
+	api.HandleFunc("/watch-history", metadata.GetWatchHistory).Methods("GET")
+	api.HandleFunc("/watch-history", metadata.ClearWatchHistory).Methods("DELETE")
 
-	// Search
-	api.HandleFunc("/search", httpHandler.SearchContent).Methods("GET")
+	api.HandleFunc("/search", metadata.Search).Methods("GET")
+	api.HandleFunc("/stats", metadata.GetStats).Methods("GET")
 
-	// Stats
-	api.HandleFunc("/stats", httpHandler.GetStats).Methods("GET")
-
-	// CORS
 	corsHandler := gorillaHandlers.CORS(
 		gorillaHandlers.AllowedOrigins([]string{"*"}),
 		gorillaHandlers.AllowedMethods([]string{"GET", "POST", "PUT", "DELETE", "OPTIONS"}),

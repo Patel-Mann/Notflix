@@ -1,4 +1,4 @@
-package models
+package db
 
 import (
 	"time"
@@ -141,4 +141,19 @@ type Favorite struct {
 
 func (Favorite) TableName() string {
 	return "favorites"
+}
+
+type ContentListItem struct {
+	ID              uint     `json:"id"`
+	Title           string   `json:"title"`
+	Description     string   `json:"description"`
+	Type            string   `json:"type"`
+	ReleaseYear     *int     `json:"release_year"`
+	DurationMinutes *int     `json:"duration_minutes"`
+	Rating          string   `json:"rating"`
+	IMDBRating      *float64 `json:"imdb_rating"`
+	ThumbnailURL    string   `json:"thumbnail_url"`
+	IsFeatured      bool     `json:"is_featured"`
+	ViewCount       int      `json:"view_count"`
+	Genres          []Genre  `json:"genres"`
 }
