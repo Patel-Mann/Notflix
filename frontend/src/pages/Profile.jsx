@@ -76,10 +76,8 @@ export const Profile = () => {
   };
 
   const handleLogout = () => {
-    if (confirm('Are you sure you want to logout?')) {
-      logout();
-      navigate('/login');
-    }
+    logout();
+    navigate('/login');
   };
 
   if (!user) {
@@ -187,7 +185,7 @@ export const Profile = () => {
                 </div>
               ) : (
                 <>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                     <h1 style={{ fontSize: '1.75rem', fontWeight: '700', marginBottom: '4px' }}>{user.full_name}</h1>
                     <button
                       onClick={() => setIsEditing(true)}
@@ -202,6 +200,20 @@ export const Profile = () => {
                       }}
                     >
                       Edit Profile
+                    </button>
+                    <button
+                      onClick={handleLogout}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: '6px',
+                        background: 'var(--surface)',
+                        border: '1px solid var(--border)',
+                        color: 'var(--text-dim)',
+                        fontSize: '0.875rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Sign Out
                     </button>
                   </div>
                   <p style={{ color: 'var(--text-dim)' }}>{user.email}</p>
@@ -223,7 +235,7 @@ export const Profile = () => {
             }}
             onClick={() => setActiveTab('favorites')}
           >
-            My List ({favorites.length})
+            Favorites ({favorites.length})
           </button>
           <button 
             style={{ 
@@ -235,7 +247,7 @@ export const Profile = () => {
             }}
             onClick={() => setActiveTab('history')}
           >
-            Continue Watching ({watchHistory.length})
+            Watched ({watchHistory.length})
           </button>
         </div>
 
@@ -304,24 +316,6 @@ export const Profile = () => {
           )}
         </div>
 
-        {/* Logout */}
-        <div style={{ padding: '0 40px 40px' }}>
-          <button 
-            onClick={handleLogout}
-            style={{ 
-              padding: '12px 32px', 
-              borderRadius: '10px',
-              background: 'var(--surface)', 
-              border: '1px solid var(--border)',
-              color: 'var(--text)',
-              fontWeight: '600',
-              cursor: 'pointer',
-              transition: 'background 0.15s'
-            }}
-          >
-            Sign Out
-          </button>
-        </div>
       </main>
     </div>
   );

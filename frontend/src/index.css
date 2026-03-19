@@ -689,25 +689,9 @@ button {
 
 .detail-content {
   position: relative;
-  padding: 100px 40px 40px;
+  padding: 450px 40px 40px;
   display: flex;
   gap: 32px;
-}
-
-.detail-poster {
-  width: 280px;
-  border-radius: var(--card-r);
-  overflow: hidden;
-  flex-shrink: 0;
-  margin-top: -120px;
-  position: relative;
-  z-index: 1;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.5);
-}
-
-.detail-poster img {
-  width: 100%;
-  display: block;
 }
 
 .detail-info {

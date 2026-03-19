@@ -97,13 +97,6 @@ export const MovieDetail = () => {
           style={{ backgroundImage: getBackdrop(content) }}
         ></div>
         <div className="detail-content">
-          <div className="detail-poster">
-            {content.thumbnail_url ? (
-              <img src={api.getThumbnailUrl(content.thumbnail_url)} alt={content.title} />
-            ) : (
-              <div style={{ width: '100%', paddingTop: '150%', background: getBackdrop(content) }}></div>
-            )}
-          </div>
           <div className="detail-info">
             <h1 className="detail-title">{content.title}</h1>
             <div className="detail-meta">
