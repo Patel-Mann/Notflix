@@ -53,9 +53,8 @@ export const updateUser = async (id, data) => {
 };
 
 // Content
-export const getContent = async (filter = '', limit = 50) => {
+export const getContent = async (limit = 50) => {
   const params = new URLSearchParams();
-  if (filter) params.append('filter', filter);
   params.append('limit', limit);
   
   const response = await fetch(`${API_BASE}/content?${params}`);
@@ -116,36 +115,6 @@ export const createGenre = async (data) => {
   return handleResponse(response);
 };
 
-// Seasons
-export const getSeasons = async (contentId) => {
-  const response = await fetch(`${API_BASE}/content/${contentId}/seasons`);
-  return handleResponse(response);
-};
-
-export const createSeason = async (contentId, data) => {
-  const response = await fetch(`${API_BASE}/content/${contentId}/seasons`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-    body: JSON.stringify(data),
-  });
-  return handleResponse(response);
-};
-
-// Episodes
-export const getEpisodes = async (seasonId) => {
-  const response = await fetch(`${API_BASE}/seasons/${seasonId}/episodes`);
-  return handleResponse(response);
-};
-
-export const createEpisode = async (seasonId, data) => {
-  const response = await fetch(`${API_BASE}/seasons/${seasonId}/episodes`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-    body: JSON.stringify(data),
-  });
-  return handleResponse(response);
-};
-
 // Favorites
 export const addToFavorites = async (profileId, contentId) => {
   const response = await fetch(`${API_BASE}/favorites`, {
@@ -170,14 +139,13 @@ export const removeFromFavorites = async (id) => {
 };
 
 // Watch History
-export const addToWatchHistory = async (profileId, contentId, episodeId = null, progress = 0, completed = false) => {
+export const addToWatchHistory = async (profileId, contentId, progress = 0, completed = false) => {
   const response = await fetch(`${API_BASE}/watch-history`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
     body: JSON.stringify({
       profile_id: profileId,
       content_id: contentId,
-      episode_id: episodeId,
       progress_seconds: progress,
       completed,
     }),

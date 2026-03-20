@@ -12,8 +12,13 @@ import (
 	"github.com/patel-mann/notflix/backend/db"
 )
 
+func getMediasPath() string {
+	path := os.Getenv("MEDIAS_PATH")
+	return path
+}
+
 func ServeThumbnail(w http.ResponseWriter, thumbnailPath string) {
-	filePath := filepath.Join("../data", thumbnailPath)
+	filePath := filepath.Join(getMediasPath(), thumbnailPath)
 
 	realPath, err := filepath.EvalSymlinks(filePath)
 	if err != nil {
@@ -60,7 +65,7 @@ func ServeThumbnail(w http.ResponseWriter, thumbnailPath string) {
 }
 
 func ServeVideo(w http.ResponseWriter, r *http.Request, videoURL string) {
-	filePath := filepath.Join("../data", videoURL)
+	filePath := filepath.Join(getMediasPath(), videoURL)
 
 	realPath, err := filepath.EvalSymlinks(filePath)
 	if err != nil {

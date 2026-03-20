@@ -49,7 +49,7 @@ type Content struct {
 	ID              uint           `gorm:"primaryKey" json:"id"`
 	Title           string         `gorm:"size:255;not null" json:"title"`
 	Description     string         `gorm:"type:text" json:"description"`
-	Type            string         `gorm:"type:enum('movie','series');not null" json:"type"`
+	Type            string         `gorm:"type:enum('movie');not null" json:"type"`
 	ReleaseYear     *int           `json:"release_year"`
 	DurationMinutes *int           `json:"duration_minutes"`
 	Rating          string         `gorm:"size:10" json:"rating"`
@@ -80,50 +80,15 @@ func (ContentGenre) TableName() string {
 	return "content_genres"
 }
 
-type Season struct {
-	ID           uint      `gorm:"primaryKey" json:"id"`
-	ContentID    uint      `gorm:"index;not null" json:"content_id"`
-	SeasonNumber int       `gorm:"not null" json:"season_number"`
-	Title        string    `gorm:"size:255" json:"title"`
-	ReleaseYear  *int      `json:"release_year"`
-	CreatedAt    time.Time `json:"created_at"`
-	Content      Content   `gorm:"foreignKey:ContentID" json:"-"`
-	Episodes     []Episode `gorm:"foreignKey:SeasonID" json:"episodes,omitempty"`
-}
-
-func (Season) TableName() string {
-	return "seasons"
-}
-
-type Episode struct {
-	ID              uint       `gorm:"primaryKey" json:"id"`
-	SeasonID        uint       `gorm:"index;not null" json:"season_id"`
-	EpisodeNumber   int        `gorm:"not null" json:"episode_number"`
-	Title           string     `gorm:"size:255;not null" json:"title"`
-	Description     string     `gorm:"type:text" json:"description"`
-	DurationMinutes *int       `json:"duration_minutes"`
-	VideoURL        string     `gorm:"size:255" json:"video_url"`
-	ThumbnailURL    string     `gorm:"size:255" json:"thumbnail_url"`
-	ReleaseDate     *time.Time `json:"release_date"`
-	CreatedAt       time.Time  `json:"created_at"`
-	Season          Season     `gorm:"foreignKey:SeasonID" json:"-"`
-}
-
-func (Episode) TableName() string {
-	return "episodes"
-}
-
 type WatchHistory struct {
 	ID              uint      `gorm:"primaryKey" json:"id"`
 	ProfileID       uint      `gorm:"index;not null" json:"profile_id"`
 	ContentID       uint      `gorm:"index;not null" json:"content_id"`
-	EpisodeID       *uint     `json:"episode_id"`
 	ProgressSeconds int       `gorm:"default:0" json:"progress_seconds"`
 	Completed       bool      `gorm:"default:false" json:"completed"`
 	LastWatched     time.Time `json:"last_watched"`
 	Profile         Profile   `gorm:"foreignKey:ProfileID" json:"-"`
-	Content         Content   `gorm:"foreignKey:ContentID" json:"-"`
-	Episode         *Episode  `gorm:"foreignKey:EpisodeID" json:"-"`
+	Content         Content   `gorm:"foreignKey:ContentID;references:ID" json:"content"`
 }
 
 func (WatchHistory) TableName() string {
@@ -156,4 +121,32 @@ type ContentListItem struct {
 	IsFeatured      bool     `json:"is_featured"`
 	ViewCount       int      `json:"view_count"`
 	Genres          []Genre  `json:"genres"`
+}
+
+func (u *User) Create() error {
+	return DB.Create(u).Error
+}
+
+func (p *Profile) Create() error {
+	return DB.Create(p).Error
+}
+
+func (c *Content) Create() error {
+	return DB.Create(c).Error
+}
+
+func (g *Genre) Create() error {
+	return DB.Create(g).Error
+}
+
+func (f *Favorite) Create() error {
+	return DB.Create(f).Error
+}
+
+func (w *WatchHistory) Create() error {
+	return DB.Create(w).Error
+}
+
+func (cg *ContentGenre) Create() error {
+	return DB.Create(cg).Error
 }

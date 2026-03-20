@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import * as api from '../services/api';
 
 const getBackdrop = (item) => {
@@ -18,9 +19,11 @@ const getBackdrop = (item) => {
 export const MovieDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [content, setContent] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showVideo, setShowVideo] = useState(false);
+  const [hasAddedToHistory, setHasAddedToHistory] = useState(false);
 
   useEffect(() => {
     loadContent();
@@ -37,6 +40,19 @@ export const MovieDetail = () => {
       console.error('Failed to load content:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handlePlay = async () => {
+    setShowVideo(true);
+    
+    if (hasAddedToHistory || !user?.profiles?.[0]) return;
+    
+    try {
+      await api.addToWatchHistory(user.profiles[0].id, parseInt(id), 0, false);
+      setHasAddedToHistory(true);
+    } catch (err) {
+      console.error('Failed to add to watch history:', err);
     }
   };
 
@@ -69,9 +85,7 @@ export const MovieDetail = () => {
           Back
         </button>
         <div className="nav-links">
-          <Link to="/" className="nav-link">Home</Link>
-          <a href="#" className="nav-link" onClick={(e) => { e.preventDefault(); navigate('/?filter=movie'); }}>Movies</a>
-          <a href="#" className="nav-link" onClick={(e) => { e.preventDefault(); navigate('/?filter=series'); }}>TV Shows</a>
+          <Link to="/" className="nav-link active">Home</Link>
         </div>
         <div className="nav-right">
           <div className="nav-search">
@@ -104,7 +118,6 @@ export const MovieDetail = () => {
               {content.duration_minutes && <><span className="hero-dot">•</span><span>{content.duration_minutes} min</span></>}
               {content.rating && <><span className="hero-dot">•</span><span>{content.rating}</span></>}
               {content.imdb_rating && <span className="detail-rating">★ {content.imdb_rating.toFixed(1)}</span>}
-              <span style={{ textTransform: 'capitalize' }}>{content.type}</span>
             </div>
             
             {content.genres && content.genres.length > 0 && (
@@ -118,7 +131,7 @@ export const MovieDetail = () => {
             <p className="detail-desc">{content.description}</p>
             
             <div className="detail-actions">
-              <button className="detail-play" onClick={() => setShowVideo(true)}>
+              <button className="detail-play" onClick={handlePlay}>
                 <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
                 Play
               </button>

@@ -36,8 +36,6 @@ func GetAllContent(w http.ResponseWriter, r *http.Request) {
 		query = query.Where("is_featured = ?", true)
 	case "movie":
 		query = query.Where("type = ?", "movie")
-	case "series":
-		query = query.Where("type = ?", "series")
 	}
 
 	query = query.Order("view_count DESC")
@@ -102,15 +100,15 @@ func CreateContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Title == "" || req.Type == "" {
-		common.RespondWithError(w, http.StatusBadRequest, "Title and type are required")
+	if req.Title == "" {
+		common.RespondWithError(w, http.StatusBadRequest, "Title is required")
 		return
 	}
 
 	content := db.Content{
 		Title:           req.Title,
 		Description:     req.Description,
-		Type:            req.Type,
+		Type:            "movie",
 		ReleaseYear:     req.ReleaseYear,
 		DurationMinutes: req.DurationMinutes,
 		Rating:          req.Rating,
@@ -148,7 +146,6 @@ func UpdateContent(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Title           string   `json:"title"`
 		Description     string   `json:"description"`
-		Type            string   `json:"type"`
 		ReleaseYear     *int     `json:"release_year"`
 		DurationMinutes *int     `json:"duration_minutes"`
 		Rating          string   `json:"rating"`
@@ -168,7 +165,6 @@ func UpdateContent(w http.ResponseWriter, r *http.Request) {
 	updates := map[string]interface{}{
 		"title":            req.Title,
 		"description":      req.Description,
-		"type":             req.Type,
 		"release_year":     req.ReleaseYear,
 		"duration_minutes": req.DurationMinutes,
 		"rating":           req.Rating,
@@ -288,179 +284,6 @@ func DeleteGenre(w http.ResponseWriter, r *http.Request) {
 	}
 
 	common.RespondWithSuccess(w, http.StatusOK, "Genre deleted", nil)
-}
-
-func GetSeasons(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	contentID, err := strconv.ParseUint(vars["contentId"], 10, 32)
-	if err != nil {
-		common.RespondWithError(w, http.StatusBadRequest, "Invalid content ID")
-		return
-	}
-
-	var seasons []db.Season
-	if err := db.DB.Where("content_id = ?", contentID).Preload("Episodes").Find(&seasons).Error; err != nil {
-		common.RespondWithError(w, http.StatusInternalServerError, "Failed to get seasons")
-		return
-	}
-
-	common.RespondWithSuccess(w, http.StatusOK, "", seasons)
-}
-
-func CreateSeason(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	contentID, err := strconv.ParseUint(vars["contentId"], 10, 32)
-	if err != nil {
-		common.RespondWithError(w, http.StatusBadRequest, "Invalid content ID")
-		return
-	}
-
-	var req struct {
-		SeasonNumber int    `json:"season_number"`
-		Title        string `json:"title"`
-		ReleaseYear  *int   `json:"release_year"`
-	}
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		common.RespondWithError(w, http.StatusBadRequest, "Invalid request body")
-		return
-	}
-
-	season := db.Season{
-		ContentID:    uint(contentID),
-		SeasonNumber: req.SeasonNumber,
-		Title:        req.Title,
-		ReleaseYear:  req.ReleaseYear,
-	}
-
-	if err := db.DB.Create(&season).Error; err != nil {
-		common.RespondWithError(w, http.StatusInternalServerError, "Failed to create season")
-		return
-	}
-
-	common.RespondWithSuccess(w, http.StatusCreated, "Season created", season)
-}
-
-func UpdateSeason(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	id, err := strconv.ParseUint(vars["id"], 10, 32)
-	if err != nil {
-		common.RespondWithError(w, http.StatusBadRequest, "Invalid season ID")
-		return
-	}
-
-	var updates map[string]interface{}
-	if err := json.NewDecoder(r.Body).Decode(&updates); err != nil {
-		common.RespondWithError(w, http.StatusBadRequest, "Invalid request body")
-		return
-	}
-
-	if err := db.DB.Model(&db.Season{}).Where("id = ?", id).Updates(updates).Error; err != nil {
-		common.RespondWithError(w, http.StatusInternalServerError, "Failed to update season")
-		return
-	}
-
-	common.RespondWithSuccess(w, http.StatusOK, "Season updated", nil)
-}
-
-func DeleteSeason(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	id, err := strconv.ParseUint(vars["id"], 10, 32)
-	if err != nil {
-		common.RespondWithError(w, http.StatusBadRequest, "Invalid season ID")
-		return
-	}
-
-	if err := db.DB.Delete(&db.Season{}, id).Error; err != nil {
-		common.RespondWithError(w, http.StatusInternalServerError, "Failed to delete season")
-		return
-	}
-
-	common.RespondWithSuccess(w, http.StatusOK, "Season deleted", nil)
-}
-
-func GetEpisodes(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	seasonID, err := strconv.ParseUint(vars["seasonId"], 10, 32)
-	if err != nil {
-		common.RespondWithError(w, http.StatusBadRequest, "Invalid season ID")
-		return
-	}
-
-	var episodes []db.Episode
-	if err := db.DB.Where("season_id = ?", seasonID).Find(&episodes).Error; err != nil {
-		common.RespondWithError(w, http.StatusInternalServerError, "Failed to get episodes")
-		return
-	}
-
-	common.RespondWithSuccess(w, http.StatusOK, "", episodes)
-}
-
-func CreateEpisode(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	seasonID, err := strconv.ParseUint(vars["seasonId"], 10, 32)
-	if err != nil {
-		common.RespondWithError(w, http.StatusBadRequest, "Invalid season ID")
-		return
-	}
-
-	var episode db.Episode
-	if err := json.NewDecoder(r.Body).Decode(&episode); err != nil {
-		common.RespondWithError(w, http.StatusBadRequest, "Invalid request body")
-		return
-	}
-
-	if episode.Title == "" || episode.EpisodeNumber == 0 {
-		common.RespondWithError(w, http.StatusBadRequest, "Title and episode number are required")
-		return
-	}
-
-	episode.SeasonID = uint(seasonID)
-
-	if err := db.DB.Create(&episode).Error; err != nil {
-		common.RespondWithError(w, http.StatusInternalServerError, "Failed to create episode")
-		return
-	}
-
-	common.RespondWithSuccess(w, http.StatusCreated, "Episode created", episode)
-}
-
-func UpdateEpisode(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	id, err := strconv.ParseUint(vars["id"], 10, 32)
-	if err != nil {
-		common.RespondWithError(w, http.StatusBadRequest, "Invalid episode ID")
-		return
-	}
-
-	var updates map[string]interface{}
-	if err := json.NewDecoder(r.Body).Decode(&updates); err != nil {
-		common.RespondWithError(w, http.StatusBadRequest, "Invalid request body")
-		return
-	}
-
-	if err := db.DB.Model(&db.Episode{}).Where("id = ?", id).Updates(updates).Error; err != nil {
-		common.RespondWithError(w, http.StatusInternalServerError, "Failed to update episode")
-		return
-	}
-
-	common.RespondWithSuccess(w, http.StatusOK, "Episode updated", nil)
-}
-
-func DeleteEpisode(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	id, err := strconv.ParseUint(vars["id"], 10, 32)
-	if err != nil {
-		common.RespondWithError(w, http.StatusBadRequest, "Invalid episode ID")
-		return
-	}
-
-	if err := db.DB.Delete(&db.Episode{}, id).Error; err != nil {
-		common.RespondWithError(w, http.StatusInternalServerError, "Failed to delete episode")
-		return
-	}
-
-	common.RespondWithSuccess(w, http.StatusOK, "Episode deleted", nil)
 }
 
 func GetUser(w http.ResponseWriter, r *http.Request) {
@@ -661,11 +484,10 @@ func RemoveFromFavorites(w http.ResponseWriter, r *http.Request) {
 
 func AddToWatchHistory(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ProfileID       uint  `json:"profile_id"`
-		ContentID       uint  `json:"content_id"`
-		EpisodeID       *uint `json:"episode_id"`
-		ProgressSeconds int   `json:"progress_seconds"`
-		Completed       bool  `json:"completed"`
+		ProfileID       uint `json:"profile_id"`
+		ContentID       uint `json:"content_id"`
+		ProgressSeconds int  `json:"progress_seconds"`
+		Completed       bool `json:"completed"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -675,15 +497,11 @@ func AddToWatchHistory(w http.ResponseWriter, r *http.Request) {
 
 	var history db.WatchHistory
 	err := db.DB.Where("profile_id = ? AND content_id = ?", req.ProfileID, req.ContentID).First(&history).Error
-
 	if err == nil {
 		updates := map[string]interface{}{
 			"progress_seconds": req.ProgressSeconds,
 			"completed":        req.Completed,
 			"last_watched":     time.Now(),
-		}
-		if req.EpisodeID != nil {
-			updates["episode_id"] = *req.EpisodeID
 		}
 		db.DB.Model(&history).Updates(updates)
 		common.RespondWithSuccess(w, http.StatusOK, "Watch history updated", history)
@@ -693,7 +511,6 @@ func AddToWatchHistory(w http.ResponseWriter, r *http.Request) {
 	history = db.WatchHistory{
 		ProfileID:       req.ProfileID,
 		ContentID:       req.ContentID,
-		EpisodeID:       req.EpisodeID,
 		ProgressSeconds: req.ProgressSeconds,
 		Completed:       req.Completed,
 		LastWatched:     time.Now(),
@@ -705,6 +522,19 @@ func AddToWatchHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	common.RespondWithSuccess(w, http.StatusCreated, "Added to watch history", history)
+}
+
+type WatchHistoryWithContent struct {
+	ID              uint      `json:"id"`
+	ProfileID       uint      `json:"profile_id"`
+	ContentID       uint      `json:"content_id"`
+	ProgressSeconds int       `json:"progress_seconds"`
+	Completed       bool      `json:"completed"`
+	LastWatched     time.Time `json:"last_watched"`
+	ContentTitle    string    `json:"content_title"`
+	ContentThumb    string    `json:"content_thumbnail_url"`
+	ContentType     string    `json:"content_type"`
+	ContentRating   string    `json:"content_rating"`
 }
 
 func GetWatchHistory(w http.ResponseWriter, r *http.Request) {
@@ -720,13 +550,19 @@ func GetWatchHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var history []db.WatchHistory
-	if err := db.DB.Where("profile_id = ?", pid).Preload("Content").Order("last_watched DESC").Limit(20).Find(&history).Error; err != nil {
+	var results []WatchHistoryWithContent
+	if err := db.DB.Table("watch_history").
+		Select("watch_history.id, watch_history.profile_id, watch_history.content_id, watch_history.progress_seconds, watch_history.completed, watch_history.last_watched, content.title as content_title, content.thumbnail_url as content_thumb, content.type as content_type, content.rating as content_rating").
+		Joins("LEFT JOIN content ON watch_history.content_id = content.id").
+		Where("watch_history.profile_id = ?", pid).
+		Order("watch_history.last_watched DESC").
+		Limit(20).
+		Scan(&results).Error; err != nil {
 		common.RespondWithError(w, http.StatusInternalServerError, "Failed to get watch history")
 		return
 	}
 
-	common.RespondWithSuccess(w, http.StatusOK, "", history)
+	common.RespondWithSuccess(w, http.StatusOK, "", results)
 }
 
 func ClearWatchHistory(w http.ResponseWriter, r *http.Request) {
@@ -785,19 +621,17 @@ func Search(w http.ResponseWriter, r *http.Request) {
 }
 
 func GetStats(w http.ResponseWriter, r *http.Request) {
-	var totalUsers, totalContent, totalViews, totalMovies, totalSeries int64
+	var totalUsers, totalContent, totalViews, totalMovies int64
 
 	db.DB.Model(&db.User{}).Count(&totalUsers)
 	db.DB.Model(&db.Content{}).Count(&totalContent)
 	db.DB.Model(&db.Content{}).Select("COALESCE(SUM(view_count), 0)").Row().Scan(&totalViews)
 	db.DB.Model(&db.Content{}).Where("type = ?", "movie").Count(&totalMovies)
-	db.DB.Model(&db.Content{}).Where("type = ?", "series").Count(&totalSeries)
 
 	common.RespondWithSuccess(w, http.StatusOK, "", map[string]interface{}{
 		"total_users":   totalUsers,
 		"total_content": totalContent,
 		"total_views":   totalViews,
 		"total_movies":  totalMovies,
-		"total_series":  totalSeries,
 	})
 }

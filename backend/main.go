@@ -6,6 +6,7 @@ import (
 
 	gorillaHandlers "github.com/gorilla/handlers"
 	"github.com/gorilla/mux"
+	"github.com/joho/godotenv"
 	"github.com/patel-mann/notflix/backend/auth"
 	"github.com/patel-mann/notflix/backend/db"
 	"github.com/patel-mann/notflix/backend/metadata"
@@ -13,6 +14,8 @@ import (
 )
 
 func main() {
+	godotenv.Load()
+
 	db.InitDB()
 	defer db.CloseDB()
 
@@ -46,16 +49,6 @@ func main() {
 	api.HandleFunc("/genres", metadata.CreateGenre).Methods("POST")
 	api.HandleFunc("/genres/{id}", metadata.UpdateGenre).Methods("PUT")
 	api.HandleFunc("/genres/{id}", metadata.DeleteGenre).Methods("DELETE")
-
-	api.HandleFunc("/content/{contentId}/seasons", metadata.GetSeasons).Methods("GET")
-	api.HandleFunc("/content/{contentId}/seasons", metadata.CreateSeason).Methods("POST")
-	api.HandleFunc("/seasons/{id}", metadata.UpdateSeason).Methods("PUT")
-	api.HandleFunc("/seasons/{id}", metadata.DeleteSeason).Methods("DELETE")
-
-	api.HandleFunc("/seasons/{seasonId}/episodes", metadata.GetEpisodes).Methods("GET")
-	api.HandleFunc("/seasons/{seasonId}/episodes", metadata.CreateEpisode).Methods("POST")
-	api.HandleFunc("/episodes/{id}", metadata.UpdateEpisode).Methods("PUT")
-	api.HandleFunc("/episodes/{id}", metadata.DeleteEpisode).Methods("DELETE")
 
 	api.HandleFunc("/favorites", metadata.AddToFavorites).Methods("POST")
 	api.HandleFunc("/favorites", metadata.GetFavorites).Methods("GET")

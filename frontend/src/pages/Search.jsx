@@ -85,9 +85,7 @@ export const Search = () => {
       <nav className="nav">
         <div className="nav-bg"></div>
         <div className="nav-links">
-          <Link to="/" className="nav-link">Home</Link>
-          <a href="#" className="nav-link" onClick={(e) => { e.preventDefault(); navigate('/?filter=movie'); }}>Movies</a>
-          <a href="#" className="nav-link" onClick={(e) => { e.preventDefault(); navigate('/?filter=series'); }}>TV Shows</a>
+          <Link to="/" className="nav-link active">Home</Link>
         </div>
         <div className="nav-right">
           <div className="nav-search">

@@ -91,9 +91,7 @@ export const Profile = () => {
       <nav className="nav">
         <div className="nav-bg"></div>
         <div className="nav-links">
-          <Link to="/" className="nav-link">Home</Link>
-          <a href="#" className="nav-link" onClick={(e) => { e.preventDefault(); navigate('/?filter=movie'); }}>Movies</a>
-          <a href="#" className="nav-link" onClick={(e) => { e.preventDefault(); navigate('/?filter=series'); }}>TV Shows</a>
+          <Link to="/" className="nav-link active">Home</Link>
         </div>
         <div className="nav-right">
           <div className="nav-search">
@@ -292,13 +290,13 @@ export const Profile = () => {
                     <div 
                       key={item.id} 
                       className="card"
-                      onClick={() => navigate(`/content/${item.content?.id}`)}
+                      onClick={() => navigate(`/content/${item.content_id}`)}
                     >
                       <div className="card-img">
-                        {item.content?.thumbnail_url ? (
-                          <img src={api.getThumbnailUrl(item.content.thumbnail_url)} alt={item.content?.title} />
+                        {item.content_thumbnail_url ? (
+                          <img src={api.getThumbnailUrl(item.content_thumbnail_url)} alt={item.content_title} />
                         ) : (
-                          <div style={{ width: '100%', height: '100%', background: getBackdrop(item.content, idx) }}></div>
+                          <div style={{ width: '100%', height: '100%', background: getBackdrop({ thumbnail_url: item.content_thumbnail_url }, idx) }}></div>
                         )}
                       </div>
                       <div className="card-play-pill">

@@ -18,7 +18,6 @@ const getBackdrop = (item, index) => {
 
 export const Home = () => {
   const [content, setContent] = useState([]);
-  const [filter, setFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const { logout } = useAuth();
   const navigate = useNavigate();
@@ -27,7 +26,7 @@ export const Home = () => {
 
   useEffect(() => {
     loadContent();
-  }, [filter]);
+  }, []);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -41,7 +40,7 @@ export const Home = () => {
   const loadContent = async () => {
     setLoading(true);
     try {
-      const response = await api.getContent(filter);
+      const response = await api.getContent();
       if (response.success) {
         setContent(response.data);
       }
@@ -89,9 +88,7 @@ export const Home = () => {
       <nav className="nav">
         <div className="nav-bg"></div>
         <div className="nav-links">
-          <Link to="/" className={`nav-link ${filter === '' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); setFilter(''); }}>Home</Link>
-          <a href="#" className={`nav-link ${filter === 'movie' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); setFilter('movie'); }}>Movies</a>
-          <a href="#" className={`nav-link ${filter === 'series' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); setFilter('series'); }}>TV Shows</a>
+          <Link to="/" className="nav-link active">Home</Link>
         </div>
         <div className="nav-right">
           <div className="nav-search">
@@ -120,7 +117,7 @@ export const Home = () => {
             ></div>
             <div className="hero-content">
               <div className="hero-chips">
-                <span className="chip">{heroItem.type === 'movie' ? 'Movie' : 'TV Show'}</span>
+                <span className="chip">Movie</span>
                 {heroItem.genres?.slice(0, 2).map((g) => (
                   <span key={g.id} className="chip">{g.name}</span>
                 ))}
@@ -191,10 +188,7 @@ export const Home = () => {
         {!loading && content.length > 0 && genres.length === 0 && (
           <section className="section">
             <div className="sec-head">
-              <h2 className="sec-title">
-                {filter === 'movie' ? 'Movies' : filter === 'series' ? 'TV Shows' : 'Trending Now'}
-              </h2>
-              <span className="sec-more" onClick={() => setFilter('')}>See all</span>
+              <h2 className="sec-title">Trending Now</h2>
             </div>
             <div className="card-row">
               {content.map((item) => (

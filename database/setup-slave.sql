@@ -1,0 +1,11 @@
+STOP SLAVE;
+RESET SLAVE ALL;
+
+CHANGE MASTER TO
+    MASTER_HOST='notflix-mariadb-a',
+    MASTER_USER='repl_user',
+    MASTER_PASSWORD='repl1234',
+    MASTER_LOG_FILE='mysql-bin.000001',
+    MASTER_LOG_POS=0;
+
+START SLAVE;
