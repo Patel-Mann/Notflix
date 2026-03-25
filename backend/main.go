@@ -3,12 +3,16 @@ package main
 import (
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
 
 	gorillaHandlers "github.com/gorilla/handlers"
 	"github.com/gorilla/mux"
 	"github.com/joho/godotenv"
 	"github.com/patel-mann/notflix/backend/auth"
 	"github.com/patel-mann/notflix/backend/db"
+	"github.com/patel-mann/notflix/backend/election"
 	"github.com/patel-mann/notflix/backend/metadata"
 	"github.com/patel-mann/notflix/backend/streaming"
 )
@@ -19,12 +23,37 @@ func main() {
 	db.InitDB()
 	defer db.CloseDB()
 
+	electionEnabled := os.Getenv("ELECTION_ENABLED") == "true"
+	var electionService *election.ElectionService
+	if electionEnabled {
+		var err error
+		electionService, err = election.NewElectionService()
+		if err != nil {
+			log.Printf("Warning: Failed to initialize election service: %v (running without replication)", err)
+		} else {
+			log.Println("Leader election enabled (Lamport timestamps)")
+
+			go electionService.MonitorLeader()
+
+			electionService.StartElection()
+		}
+	}
+
 	router := mux.NewRouter()
 
 	router.HandleFunc("/thumbnail/{path:.*}", streaming.ServeThumbnailImage)
 	router.HandleFunc("/stream/{id}", streaming.StreamVideo)
 
+	if electionService != nil {
+		router.HandleFunc("/election/recv", electionService.HandleMessage).Methods("POST")
+		router.HandleFunc("/cluster/info", election.GetClusterInfo)
+	}
+
 	api := router.PathPrefix("/api").Subrouter()
+
+	if electionService != nil {
+		api.Use(createLeaderMiddleware(electionService))
+	}
 
 	api.HandleFunc("/auth/register", auth.Register).Methods("POST")
 	api.HandleFunc("/auth/login", auth.Login).Methods("POST")
@@ -69,5 +98,31 @@ func main() {
 
 	port := ":8080"
 	log.Printf("Server running on http://localhost%s", port)
+
+	if electionEnabled {
+		go func() {
+			sigCh := make(chan os.Signal, 1)
+			signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+			<-sigCh
+			log.Println("Shutting down...")
+		}()
+	}
+
 	log.Fatal(http.ListenAndServe(port, corsHandler(router)))
+}
+
+func createLeaderMiddleware(electionService *election.ElectionService) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !electionService.IsCurrentLeader() && r.Method != "GET" {
+				_, leaderAddr := electionService.GetLeader()
+				if leaderAddr != "" {
+					log.Printf("Redirecting write request %s %s to leader %s", r.Method, r.URL.Path, leaderAddr)
+					http.Redirect(w, r, "http://"+leaderAddr+r.URL.Path, http.StatusTemporaryRedirect)
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
