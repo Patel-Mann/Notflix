@@ -1,11 +1,10 @@
 package db
 
 import (
-	"fmt"
 	"log"
 	"os"
 
-	"gorm.io/driver/mysql"
+	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -14,16 +13,9 @@ var DB *gorm.DB
 
 func InitDB() {
 	var err error
-	dbHost := getEnv("DB_HOST", "localhost")
-	dbPort := getEnv("DB_PORT", "3306")
-	dbUser := getEnv("DB_USER", "notflix_user")
-	dbPassword := getEnv("DB_PASSWORD", "notflix1234")
-	dbName := getEnv("DB_NAME", "notflix")
+	dbPath := getEnv("DB_PATH", "./notflix.db")
 
-	dsn := fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?charset=utf8mb4&parseTime=True&loc=Local",
-		dbUser, dbPassword, dbHost, dbPort, dbName)
-
-	DB, err = gorm.Open(mysql.Open(dsn), &gorm.Config{
+	DB, err = gorm.Open(sqlite.Open(dbPath), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Info),
 	})
 	if err != nil {
@@ -38,7 +30,7 @@ func InitDB() {
 	sqlDB.SetMaxIdleConns(10)
 	sqlDB.SetMaxOpenConns(100)
 
-	log.Printf("Database connected successfully to %s:%s/%s", dbHost, dbPort, dbName)
+	log.Printf("Database connected successfully: %s", dbPath)
 }
 
 func CloseDB() {
