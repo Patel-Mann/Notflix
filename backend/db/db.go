@@ -31,6 +31,8 @@ func InitDB() {
 	sqlDB.SetMaxOpenConns(100)
 
 	log.Printf("Database connected successfully: %s", dbPath)
+
+	DB.AutoMigrate(&User{}, &Profile{}, &Genre{}, &Content{}, &ContentGenre{}, &WatchHistory{}, &Favorite{})
 }
 
 func CloseDB() {

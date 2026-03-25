@@ -233,7 +233,7 @@ export const Profile = () => {
             }}
             onClick={() => setActiveTab('favorites')}
           >
-            Favorites ({favorites.length})
+            Favorites ({(favorites || []).length})
           </button>
           <button 
             style={{ 
@@ -245,7 +245,7 @@ export const Profile = () => {
             }}
             onClick={() => setActiveTab('history')}
           >
-            Watched ({watchHistory.length})
+            Watched ({(watchHistory || []).length})
           </button>
         </div>
 
@@ -253,7 +253,7 @@ export const Profile = () => {
         <div style={{ padding: '40px' }}>
           {activeTab === 'favorites' && (
             <>
-              {favorites.length > 0 ? (
+              {(favorites || []).length > 0 ? (
                 <div className="card-row">
                   {favorites.map((fav, idx) => (
                     <div 
@@ -284,7 +284,7 @@ export const Profile = () => {
 
           {activeTab === 'history' && (
             <>
-              {watchHistory.length > 0 ? (
+              {(watchHistory || []).length > 0 ? (
                 <div className="card-row">
                   {watchHistory.map((item, idx) => (
                     <div 

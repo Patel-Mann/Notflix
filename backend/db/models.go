@@ -49,7 +49,7 @@ type Content struct {
 	ID              uint           `gorm:"primaryKey" json:"id"`
 	Title           string         `gorm:"size:255;not null" json:"title"`
 	Description     string         `gorm:"type:text" json:"description"`
-	Type            string         `gorm:"type:enum('movie');not null" json:"type"`
+	Type            string         `gorm:"type:text;not null" json:"type"`
 	ReleaseYear     *int           `json:"release_year"`
 	DurationMinutes *int           `json:"duration_minutes"`
 	Rating          string         `gorm:"size:10" json:"rating"`
