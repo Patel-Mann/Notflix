@@ -14,6 +14,9 @@ import (
 
 func getMediasPath() string {
 	path := os.Getenv("MEDIAS_PATH")
+	if path == "" {
+		return "./data"
+	}
 	return path
 }
 
