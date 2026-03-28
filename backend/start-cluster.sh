@@ -1,55 +1,85 @@
 #!/bin/bash
 
 # Notflix Cluster Startup Script
-# Starts 3 backend nodes with Lamport timestamp-based leader election
+# Starts 4 backend nodes with Bully Algorithm-based leader election
 
 cd "$(dirname "$0")"
 
+# Cleanup function
 cleanup() {
     echo "Stopping all nodes..."
-    pkill -f "notflix.*backend" 2>/dev/null
-    rm -f /tmp/notflix-*.db
+    lsof -ti:8080 -ti:8081 -ti:8082 -ti:8083 2>/dev/null | xargs kill -9 2>/dev/null || true
+    rm -f /tmp/notflix-*.db 2>/dev/null || true
+    rm -rf ./election-data 2>/dev/null || true
     echo "Done"
 }
 
 trap cleanup EXIT INT TERM
 
-CLUSTER="127.0.0.1:8080,127.0.0.1:8081,127.0.0.1:8082"
+# Clean up any existing processes
+echo "Cleaning up any existing processes..."
+lsof -ti:8080 -ti:8081 -ti:8082 -ti:8083 2>/dev/null | xargs kill -9 2>/dev/null || true
+sleep 2
 
-echo "Starting Notflix cluster..."
+CLUSTER="127.0.0.1:8080,127.0.0.1:8081,127.0.0.1:8082,127.0.0.1:8083"
+
+echo "Starting Notflix cluster with 4 nodes..."
+echo "Bully Algorithm: Highest node ID (node-4) becomes leader"
+echo ""
 
 export ELECTION_ENABLED=true
 export CLUSTER_NODES=$CLUSTER
 
-# Node 1
+# Node 1 (Lowest priority)
 export NODE_ID=node-1
 export NODE_ADDR=127.0.0.1:8080
+export PORT=:8080
 export DB_PATH=/tmp/notflix-1.db
-echo "Starting node-1 on :8080"
+echo "Starting node-1 on :8080 (priority: 1)"
 go run . &
-sleep 1
+sleep 2
 
 # Node 2
 export NODE_ID=node-2
 export NODE_ADDR=127.0.0.1:8081
+export PORT=:8081
 export DB_PATH=/tmp/notflix-2.db
-echo "Starting node-2 on :8081"
+echo "Starting node-2 on :8081 (priority: 2)"
 go run . &
-sleep 1
+sleep 2
 
 # Node 3
 export NODE_ID=node-3
 export NODE_ADDR=127.0.0.1:8082
+export PORT=:8082
 export DB_PATH=/tmp/notflix-3.db
-echo "Starting node-3 on :8082"
+echo "Starting node-3 on :8082 (priority: 3)"
+go run . &
+sleep 2
+
+# Node 4 (Highest priority - should become leader)
+export NODE_ID=node-4
+export NODE_ADDR=127.0.0.1:8083
+export PORT=:8083
+export DB_PATH=/tmp/notflix-4.db
+echo "Starting node-4 on :8083 (priority: 4 - will become leader)"
 go run . &
 
 echo ""
-echo "Cluster running!"
+echo "=========================================="
+echo "Cluster running with 4 nodes!"
+echo "=========================================="
+echo ""
+echo "Check cluster status:"
 echo "  curl http://localhost:8080/cluster/info"
 echo "  curl http://localhost:8081/cluster/info"
 echo "  curl http://localhost:8082/cluster/info"
+echo "  curl http://localhost:8083/cluster/info"
 echo ""
-echo "Press Ctrl+C to stop"
+echo "Check replication status:"
+echo "  curl http://localhost:8080/replication/status"
+echo ""
+echo "Press Ctrl+C to stop all nodes"
+echo ""
 
 wait
