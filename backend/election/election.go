@@ -6,15 +6,17 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type Node struct {
 	ID       string    `json:"id"`
 	Address  string    `json:"address"`
-	Clock    int64     `json:"clock"`
+	Priority int64     `json:"priority"`
 	IsLeader bool      `json:"is_leader"`
 	LastSeen time.Time `json:"last_seen"`
 }
@@ -23,7 +25,7 @@ type Message struct {
 	Type      string    `json:"type"`
 	FromID    string    `json:"from_id"`
 	FromAddr  string    `json:"from_addr"`
-	Clock     int64     `json:"clock"`
+	Priority  int64     `json:"priority"`
 	Timestamp time.Time `json:"timestamp"`
 }
 
@@ -31,13 +33,17 @@ type ElectionService struct {
 	mu           sync.RWMutex
 	NodeID       string
 	Address      string
-	Clock        int64
+	Priority     int64
 	IsLeader     bool
 	LeaderID     string
 	LeaderAddr   string
 	Nodes        map[string]*Node
 	ClusterNodes []string
 	DataDir      string
+
+	isElecting     atomic.Bool
+	lastElection   atomic.Int64
+	leaderLostTime atomic.Value
 }
 
 var (
@@ -58,10 +64,13 @@ func NewElectionService(opts ...ElectionOption) (*ElectionService, error) {
 			clusterNodes = parseNodes(clusterNodesStr)
 		}
 
+		nodeID := getEnv("NODE_ID", "node-1")
+		priority := extractNodePriority(nodeID)
+
 		electionInstance = &ElectionService{
-			NodeID:       getEnv("NODE_ID", "node-1"),
+			NodeID:       nodeID,
 			Address:      getEnv("NODE_ADDR", "127.0.0.1:8080"),
-			Clock:        0,
+			Priority:     priority,
 			IsLeader:     false,
 			LeaderID:     "",
 			LeaderAddr:   "",
@@ -73,9 +82,26 @@ func NewElectionService(opts ...ElectionOption) (*ElectionService, error) {
 		electionInstance.Nodes[electionInstance.NodeID] = &Node{
 			ID:       electionInstance.NodeID,
 			Address:  electionInstance.Address,
-			Clock:    0,
+			Priority: electionInstance.Priority,
 			IsLeader: false,
 			LastSeen: time.Now(),
+		}
+
+		for _, addr := range clusterNodes {
+			if addr != electionInstance.Address {
+				parts := strings.Split(addr, ":")
+				if len(parts) == 2 {
+					nodeNum := parts[1][3:]
+					nid := "node-" + nodeNum
+					electionInstance.Nodes[nid] = &Node{
+						ID:       nid,
+						Address:  addr,
+						Priority: extractNodePriority(nid),
+						IsLeader: false,
+						LastSeen: time.Time{},
+					}
+				}
+			}
 		}
 
 		err = nil
@@ -85,6 +111,16 @@ func NewElectionService(opts ...ElectionOption) (*ElectionService, error) {
 		return nil, err
 	}
 	return electionInstance, nil
+}
+
+func extractNodePriority(nodeID string) int64 {
+	parts := strings.Split(nodeID, "-")
+	if len(parts) == 2 {
+		if num, err := strconv.ParseInt(parts[1], 10, 64); err == nil {
+			return num
+		}
+	}
+	return 0
 }
 
 func parseNodes(nodes string) []string {
@@ -111,25 +147,22 @@ func WithClusterNodes(nodes []string) ElectionOption {
 	return func(e *ElectionService) { e.ClusterNodes = nodes }
 }
 
-func (e *ElectionService) IncrementClock() int64 {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.Clock++
-	return e.Clock
-}
-
-func (e *ElectionService) UpdateClock(receivedClock int64) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if receivedClock > e.Clock {
-		e.Clock = receivedClock
-	}
-}
-
-func (e *ElectionService) GetClock() int64 {
+func (e *ElectionService) GetPriority() int64 {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.Clock
+	return e.Priority
+}
+
+func (e *ElectionService) GetAddress() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.Address
+}
+
+func (e *ElectionService) GetClusterNodes() []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.ClusterNodes
 }
 
 func (e *ElectionService) IsCurrentLeader() bool {
@@ -145,42 +178,121 @@ func (e *ElectionService) GetLeader() (string, string) {
 }
 
 func (e *ElectionService) StartElection() {
+	if e.isElecting.Load() {
+		return
+	}
+
+	now := time.Now().Unix()
+	if now-e.lastElection.Load() < 2 {
+		return
+	}
+
+	if !e.isElecting.CompareAndSwap(false, true) {
+		return
+	}
+	defer e.isElecting.Store(false)
+	e.lastElection.Store(now)
+
 	e.mu.Lock()
 	e.IsLeader = false
 	e.mu.Unlock()
 
-	log.Printf("[%s] Starting leader election...", e.NodeID)
+	log.Printf("[%s] Starting Bully election (priority: %d)...", e.NodeID, e.Priority)
+
+	e.mu.RLock()
+	higherPriorityNodes := e.getHigherPriorityNodesFromKnown()
+	e.mu.RUnlock()
+
+	if len(higherPriorityNodes) == 0 {
+		log.Printf("[%s] No higher priority nodes found, claiming victory", e.NodeID)
+		e.becomeLeader()
+		return
+	}
 
 	msg := Message{
 		Type:      "ELECTION",
 		FromID:    e.NodeID,
 		FromAddr:  e.Address,
-		Clock:     e.IncrementClock(),
+		Priority:  e.Priority,
 		Timestamp: time.Now(),
 	}
 
-	for _, nodeAddr := range e.ClusterNodes {
-		if nodeAddr == e.Address {
-			continue
-		}
-		go e.sendMessage(nodeAddr, msg)
+	for _, node := range higherPriorityNodes {
+		go e.sendMessage(node.Address, msg)
 	}
 
-	e.checkElectionResult()
+	go e.waitForAnswers()
+}
+
+func (e *ElectionService) getHigherPriorityNodesFromKnown() []*Node {
+	var higher []*Node
+	for _, n := range e.Nodes {
+		if n.Priority > e.Priority {
+			higher = append(higher, n)
+		}
+	}
+	sort.Slice(higher, func(i, j int) bool {
+		return higher[i].Priority > higher[j].Priority
+	})
+	return higher
+}
+
+func (e *ElectionService) waitForAnswers() {
+	timeout := time.After(4 * time.Second)
+
+	for {
+		select {
+		case <-timeout:
+			e.mu.RLock()
+			hasHigher := false
+			for _, n := range e.Nodes {
+				if n.Priority > e.Priority && n.LastSeen.IsZero() || time.Since(n.LastSeen) < 10*time.Second {
+					if n.Priority > e.Priority {
+						hasHigher = true
+						break
+					}
+				}
+			}
+			e.mu.RUnlock()
+
+			if hasHigher {
+				log.Printf("[%s] Waiting for coordinator message...", e.NodeID)
+				return
+			}
+
+			log.Printf("[%s] No response from higher nodes, claiming victory", e.NodeID)
+			e.becomeLeader()
+			return
+		case <-time.After(1 * time.Second):
+			e.mu.RLock()
+			stillHasHigher := false
+			for _, n := range e.Nodes {
+				if n.Priority > e.Priority && !n.LastSeen.IsZero() && time.Since(n.LastSeen) < 10*time.Second {
+					stillHasHigher = true
+					break
+				}
+			}
+			e.mu.RUnlock()
+
+			if !stillHasHigher {
+				log.Printf("[%s] All higher nodes down, claiming victory", e.NodeID)
+				e.becomeLeader()
+				return
+			}
+		}
+	}
 }
 
 func (e *ElectionService) sendMessage(addr string, msg Message) {
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: 3 * time.Second}
 
-	_, err := json.Marshal(msg)
+	body, err := json.Marshal(msg)
 	if err != nil {
-		log.Printf("[%s] Failed to marshal message: %v", e.NodeID, err)
 		return
 	}
 
-	resp, err := client.Post("http://"+addr+"/election/recv", "application/json", nil)
+	resp, err := client.Post("http://"+addr+"/election/recv", "application/json", strings.NewReader(string(body)))
 	if err != nil {
-		log.Printf("[%s] Failed to send message to %s: %v", e.NodeID, addr, err)
 		return
 	}
 	defer resp.Body.Close()
@@ -193,8 +305,14 @@ func (e *ElectionService) HandleMessage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	e.UpdateClock(msg.Clock)
-	e.IncrementClock()
+	e.mu.Lock()
+	e.Nodes[msg.FromID] = &Node{
+		ID:       msg.FromID,
+		Address:  msg.FromAddr,
+		Priority: msg.Priority,
+		LastSeen: time.Now(),
+	}
+	e.mu.Unlock()
 
 	switch msg.Type {
 	case "ELECTION":
@@ -212,44 +330,30 @@ func (e *ElectionService) HandleMessage(w http.ResponseWriter, r *http.Request) 
 		Type:      "ACK",
 		FromID:    e.NodeID,
 		FromAddr:  e.Address,
-		Clock:     e.GetClock(),
+		Priority:  e.Priority,
 		Timestamp: time.Now(),
 	})
 }
 
 func (e *ElectionService) handleElectionMessage(msg Message) {
-	e.mu.Lock()
-	e.Nodes[msg.FromID] = &Node{
-		ID:       msg.FromID,
-		Address:  msg.FromAddr,
-		Clock:    msg.Clock,
-		LastSeen: time.Now(),
-	}
-	e.mu.Unlock()
+	log.Printf("[%s] Received ELECTION from %s (priority: %d)", e.NodeID, msg.FromID, msg.Priority)
 
-	log.Printf("[%s] Received ELECTION from %s (clock: %d)", e.NodeID, msg.FromID, msg.Clock)
-
-	e.IncrementClock()
-	answerMsg := Message{
-		Type:      "ANSWER",
-		FromID:    e.NodeID,
-		FromAddr:  e.Address,
-		Clock:     e.GetClock(),
-		Timestamp: time.Now(),
+	if msg.Priority > e.Priority {
+		log.Printf("[%s] Sending ANSWER to %s (higher priority)", e.NodeID, msg.FromID)
+		answerMsg := Message{
+			Type:      "ANSWER",
+			FromID:    e.NodeID,
+			FromAddr:  e.Address,
+			Priority:  e.Priority,
+			Timestamp: time.Now(),
+		}
+		go e.sendMessage(msg.FromAddr, answerMsg)
+	} else {
+		log.Printf("[%s] Ignoring ELECTION from %s (lower priority)", e.NodeID, msg.FromID)
 	}
-	go e.sendMessage(msg.FromAddr, answerMsg)
 }
 
 func (e *ElectionService) handleAnswerMessage(msg Message) {
-	e.mu.Lock()
-	e.Nodes[msg.FromID] = &Node{
-		ID:       msg.FromID,
-		Address:  msg.FromAddr,
-		Clock:    msg.Clock,
-		LastSeen: time.Now(),
-	}
-	e.mu.Unlock()
-
 	log.Printf("[%s] Received ANSWER from %s", e.NodeID, msg.FromID)
 }
 
@@ -260,10 +364,7 @@ func (e *ElectionService) handleCoordinatorMessage(msg Message) {
 	e.LeaderAddr = msg.FromAddr
 	e.mu.Unlock()
 
-	log.Printf("[%s] New coordinator is %s at %s", e.NodeID, msg.FromID, msg.FromAddr)
-
-	e.IncrementClock()
-	e.BroadcastHeartbeat()
+	log.Printf("[%s] Accepting %s at %s as LEADER", e.NodeID, msg.FromID, msg.FromAddr)
 }
 
 func (e *ElectionService) handleHeartbeatMessage(msg Message) {
@@ -273,52 +374,27 @@ func (e *ElectionService) handleHeartbeatMessage(msg Message) {
 	e.Nodes[msg.FromID] = &Node{
 		ID:       msg.FromID,
 		Address:  msg.FromAddr,
+		Priority: msg.Priority,
 		LastSeen: time.Now(),
 	}
 	e.mu.Unlock()
 }
 
-func (e *ElectionService) checkElectionResult() {
-	time.Sleep(2 * time.Second)
-
-	e.mu.RLock()
-	nodeCount := len(e.Nodes)
-	e.mu.RUnlock()
-
-	if nodeCount < 2 {
-		e.becomeLeader()
-		return
-	}
-
-	e.mu.RLock()
-	var nodes []*Node
-	for _, n := range e.Nodes {
-		nodes = append(nodes, n)
-	}
-	e.mu.RUnlock()
-
-	sort.Slice(nodes, func(i, j int) bool {
-		if nodes[i].Clock == nodes[j].Clock {
-			return nodes[i].ID < nodes[j].ID
-		}
-		return nodes[i].Clock > nodes[j].Clock
-	})
-
-	if len(nodes) > 0 && nodes[0].ID == e.NodeID {
-		e.becomeLeader()
-	}
-}
-
 func (e *ElectionService) becomeLeader() {
 	e.mu.Lock()
+	if e.IsLeader {
+		e.mu.Unlock()
+		return
+	}
 	e.IsLeader = true
 	e.LeaderID = e.NodeID
 	e.LeaderAddr = e.Address
 	e.mu.Unlock()
 
-	log.Printf("[%s] I am now the LEADER!", e.NodeID)
+	log.Printf("[%s] I am now the LEADER! (priority: %d)", e.NodeID, e.Priority)
 
 	e.BroadcastCoordinator()
+	go e.StartHeartbeat()
 }
 
 func (e *ElectionService) BroadcastCoordinator() {
@@ -326,11 +402,16 @@ func (e *ElectionService) BroadcastCoordinator() {
 		Type:      "COORDINATOR",
 		FromID:    e.NodeID,
 		FromAddr:  e.Address,
-		Clock:     e.IncrementClock(),
+		Priority:  e.Priority,
 		Timestamp: time.Now(),
 	}
 
-	for _, nodeAddr := range e.ClusterNodes {
+	e.mu.RLock()
+	clusterNodes := make([]string, len(e.ClusterNodes))
+	copy(clusterNodes, e.ClusterNodes)
+	e.mu.RUnlock()
+
+	for _, nodeAddr := range clusterNodes {
 		if nodeAddr == e.Address {
 			continue
 		}
@@ -339,15 +420,28 @@ func (e *ElectionService) BroadcastCoordinator() {
 }
 
 func (e *ElectionService) BroadcastHeartbeat() {
+	e.mu.RLock()
+	isLeader := e.IsLeader
+	e.mu.RUnlock()
+
+	if !isLeader {
+		return
+	}
+
 	msg := Message{
 		Type:      "HEARTBEAT",
 		FromID:    e.NodeID,
 		FromAddr:  e.Address,
-		Clock:     e.IncrementClock(),
+		Priority:  e.Priority,
 		Timestamp: time.Now(),
 	}
 
-	for _, nodeAddr := range e.ClusterNodes {
+	e.mu.RLock()
+	clusterNodes := make([]string, len(e.ClusterNodes))
+	copy(clusterNodes, e.ClusterNodes)
+	e.mu.RUnlock()
+
+	for _, nodeAddr := range clusterNodes {
 		if nodeAddr == e.Address {
 			continue
 		}
@@ -356,30 +450,39 @@ func (e *ElectionService) BroadcastHeartbeat() {
 }
 
 func (e *ElectionService) MonitorLeader() {
-	ticker := time.NewTicker(3 * time.Second)
+	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
 	for range ticker.C {
 		e.mu.RLock()
 		leaderID := e.LeaderID
 		isLeader := e.IsLeader
+		leaderNode := e.Nodes[leaderID]
 		e.mu.RUnlock()
 
-		if !isLeader && leaderID != "" {
-			e.mu.RLock()
-			leaderNode := e.Nodes[leaderID]
-			e.mu.RUnlock()
+		if isLeader {
+			continue
+		}
 
-			if leaderNode != nil && time.Since(leaderNode.LastSeen) > 10*time.Second {
-				log.Printf("[%s] Leader %s seems down, starting election", e.NodeID, leaderID)
-				e.StartElection()
-			}
+		if leaderID == "" {
+			continue
+		}
+
+		if leaderNode == nil {
+			log.Printf("[%s] No info about leader %s, starting election", e.NodeID, leaderID)
+			e.StartElection()
+			continue
+		}
+
+		if time.Since(leaderNode.LastSeen) > 6*time.Second {
+			log.Printf("[%s] Leader %s seems down (no heartbeat for 6s), starting election", e.NodeID, leaderID)
+			e.StartElection()
 		}
 	}
 }
 
 func (e *ElectionService) StartHeartbeat() {
-	if !e.IsLeader {
+	if !e.IsCurrentLeader() {
 		return
 	}
 
@@ -387,8 +490,10 @@ func (e *ElectionService) StartHeartbeat() {
 	defer ticker.Stop()
 
 	for range ticker.C {
-		if e.IsLeader {
+		if e.IsCurrentLeader() {
 			e.BroadcastHeartbeat()
+		} else {
+			return
 		}
 	}
 }
@@ -396,10 +501,10 @@ func (e *ElectionService) StartHeartbeat() {
 type ClusterInfo struct {
 	NodeID     string           `json:"node_id"`
 	Address    string           `json:"address"`
+	Priority   int64            `json:"priority"`
 	IsLeader   bool             `json:"is_leader"`
 	LeaderID   string           `json:"leader_id"`
 	LeaderAddr string           `json:"leader_addr"`
-	Clock      int64            `json:"clock"`
 	Nodes      map[string]*Node `json:"nodes"`
 }
 
@@ -414,10 +519,10 @@ func GetClusterInfo(w http.ResponseWriter, r *http.Request) {
 	info := ClusterInfo{
 		NodeID:     e.NodeID,
 		Address:    e.Address,
+		Priority:   e.Priority,
 		IsLeader:   e.IsLeader,
 		LeaderID:   e.LeaderID,
 		LeaderAddr: e.LeaderAddr,
-		Clock:      e.Clock,
 		Nodes:      e.Nodes,
 	}
 	e.mu.RUnlock()

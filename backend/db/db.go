@@ -3,6 +3,7 @@ package db
 import (
 	"log"
 	"os"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -12,19 +13,41 @@ import (
 var DB *gorm.DB
 
 func InitDB() {
-	var err error
 	dbPath := getEnv("DB_PATH", "./notflix.db")
 
-	DB, err = gorm.Open(sqlite.Open(dbPath), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Info),
-	})
-	if err != nil {
-		log.Fatal("Failed to connect to database:", err)
+	maxAttempts := 10
+	initialBackoff := 2 * time.Second
+	maxBackoff := 30 * time.Second
+
+	var err error
+	var db *gorm.DB
+
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		db, err = gorm.Open(sqlite.Open(dbPath), &gorm.Config{
+			Logger: logger.Default.LogMode(logger.Info),
+		})
+		if err == nil {
+			DB = db
+			break
+		}
+
+		if attempt == maxAttempts {
+			log.Fatalf("Failed to connect to database after %d attempts: %v", maxAttempts, err)
+		}
+
+		backoff := initialBackoff * time.Duration(attempt)
+		if backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+
+		log.Printf("Database connection attempt %d/%d failed: %v. Retrying in %v...",
+			attempt, maxAttempts, err, backoff)
+		time.Sleep(backoff)
 	}
 
 	sqlDB, err := DB.DB()
 	if err != nil {
-		log.Fatal("Failed to get database instance:", err)
+		log.Fatalf("Failed to get database instance: %v", err)
 	}
 
 	sqlDB.SetMaxIdleConns(10)

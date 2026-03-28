@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	gorillaHandlers "github.com/gorilla/handlers"
@@ -14,8 +15,16 @@ import (
 	"github.com/patel-mann/notflix/backend/db"
 	"github.com/patel-mann/notflix/backend/election"
 	"github.com/patel-mann/notflix/backend/metadata"
+	"github.com/patel-mann/notflix/backend/replication"
 	"github.com/patel-mann/notflix/backend/streaming"
 )
+
+func getEnv(key, defaultValue string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return defaultValue
+}
 
 func main() {
 	godotenv.Load()
@@ -31,7 +40,14 @@ func main() {
 		if err != nil {
 			log.Printf("Warning: Failed to initialize election service: %v (running without replication)", err)
 		} else {
-			log.Println("Leader election enabled (Lamport timestamps)")
+			log.Println("Leader election enabled (Bully Algorithm)")
+
+			replicationService, err := replication.NewReplicationService(electionService)
+			if err != nil {
+				log.Printf("Warning: Failed to initialize replication service: %v", err)
+			} else {
+				go replicationService.StartReplicationHeartbeat()
+			}
 
 			go electionService.MonitorLeader()
 
@@ -47,6 +63,12 @@ func main() {
 	if electionService != nil {
 		router.HandleFunc("/election/recv", electionService.HandleMessage).Methods("POST")
 		router.HandleFunc("/cluster/info", election.GetClusterInfo)
+	}
+
+	replicationService := replication.GetReplicationService()
+	if replicationService != nil {
+		router.HandleFunc("/replication/recv", replicationService.HandleReplication).Methods("POST")
+		router.HandleFunc("/replication/status", replication.GetReplicationStatus)
 	}
 
 	api := router.PathPrefix("/api").Subrouter()
@@ -96,7 +118,10 @@ func main() {
 		gorillaHandlers.AllowedHeaders([]string{"Content-Type", "Authorization"}),
 	)
 
-	port := ":8080"
+	port := getEnv("PORT", ":8080")
+	if !strings.HasPrefix(port, ":") {
+		port = ":" + port
+	}
 	log.Printf("Server running on http://localhost%s", port)
 
 	if electionEnabled {
