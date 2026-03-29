@@ -123,6 +123,27 @@ type ContentListItem struct {
 	Genres          []Genre  `json:"genres"`
 }
 
+type ReplicationLogEntry struct {
+	ID          int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	OpType      string    `gorm:"size:16;not null" json:"op_type"`
+	EntityTable string    `gorm:"size:64;not null;column:table_name" json:"table_name"`
+	Payload     string    `gorm:"type:text;not null" json:"payload"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func (ReplicationLogEntry) TableName() string {
+	return "replication_log"
+}
+
+type ClusterState struct {
+	ID               uint  `gorm:"primaryKey" json:"id"`
+	LastAppliedLogID int64 `gorm:"column:last_applied_log_id;default:0" json:"last_applied_log_id"`
+}
+
+func (ClusterState) TableName() string {
+	return "cluster_state"
+}
+
 func (u *User) Create() error {
 	return DB.Create(u).Error
 }

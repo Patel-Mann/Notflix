@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	gorillaHandlers "github.com/gorilla/handlers"
 	"github.com/gorilla/mux"
@@ -46,12 +48,20 @@ func main() {
 			if err != nil {
 				log.Printf("Warning: Failed to initialize replication service: %v", err)
 			} else {
+				election.PreLeadershipHook = func() {
+					replicationService.SyncReplicationBeforeLeadership()
+				}
 				go replicationService.StartReplicationHeartbeat()
+				go replicationService.StartCatchupWorker()
 			}
 
 			go electionService.MonitorLeader()
 
-			electionService.StartElection()
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				electionService.DiscoverCluster(ctx)
+			}()
 		}
 	}
 
@@ -68,6 +78,7 @@ func main() {
 	replicationService := replication.GetReplicationService()
 	if replicationService != nil {
 		router.HandleFunc("/replication/recv", replicationService.HandleReplication).Methods("POST")
+		router.HandleFunc("/replication/catchup", replication.HandleCatchup).Methods("GET")
 		router.HandleFunc("/replication/status", replication.GetReplicationStatus)
 	}
 

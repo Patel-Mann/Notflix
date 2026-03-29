@@ -55,9 +55,17 @@ func InitDB() {
 
 	log.Printf("Database connected successfully: %s", dbPath)
 
-	DB.AutoMigrate(&User{}, &Profile{}, &Genre{}, &Content{}, &ContentGenre{}, &WatchHistory{}, &Favorite{})
+	DB.AutoMigrate(&User{}, &Profile{}, &Genre{}, &Content{}, &ContentGenre{}, &WatchHistory{}, &Favorite{}, &ReplicationLogEntry{}, &ClusterState{})
 
+	initClusterState()
 	seedData()
+}
+
+func initClusterState() {
+	var cs ClusterState
+	if err := DB.Where("id = ?", 1).FirstOrCreate(&cs, ClusterState{ID: 1}).Error; err != nil {
+		log.Printf("cluster_state init: %v", err)
+	}
 }
 
 func CloseDB() {
