@@ -97,9 +97,6 @@ func NewElectionService(opts ...ElectionOption) (*ElectionService, error) {
 		electionInstance.startedAt = time.Now()
 		electionInstance.CurrentTerm = electionInstance.loadTermFromDisk()
 
-		// Peer Nodes are populated via DiscoverCluster and HandleMessage
-		// with real node IDs, not guessed from port numbers.
-
 		err = nil
 	})
 
@@ -241,7 +238,6 @@ func (e *ElectionService) waitForAnswers(electionTerm int64) {
 	timeout := time.After(4 * time.Second)
 
 	for {
-		// Abort if a newer term has started (this election is stale).
 		e.mu.RLock()
 		ct := e.CurrentTerm
 		e.mu.RUnlock()
@@ -260,7 +256,7 @@ func (e *ElectionService) waitForAnswers(electionTerm int64) {
 				}
 				if !n.LastSeen.IsZero() && time.Since(n.LastSeen) < 10*time.Second {
 					hasHigher = true
-					 break
+					break
 				}
 			}
 			e.mu.RUnlock()
@@ -349,26 +345,54 @@ func (e *ElectionService) HandleMessage(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+// handleElectionMessage processes an incoming ELECTION message.
+//
+// Fix: a stable leader that outranks the sender suppresses it with an ANSWER
+// and returns immediately — without calling AdoptTermIfHigher. The old code
+// always adopted the sender's term first, which caused AdoptTermIfHigher to
+// step down a freshly elected leader in a race window during startup.
 func (e *ElectionService) handleElectionMessage(msg Message) {
 	log.Printf("[%s] Received ELECTION from %s (priority: %d)", e.NodeID, msg.FromID, msg.Priority)
 
+	e.mu.RLock()
+	isLeader := e.IsLeader
+	myPriority := e.Priority
+	currentTerm := e.CurrentTerm
+	e.mu.RUnlock()
+
+	// If I am already the leader and outrank the sender, suppress them without
+	// adopting their term. Adopting their term would trigger AdoptTermIfHigher
+	// to step us down (wasLeader=true path), destabilising the cluster.
+	if isLeader && myPriority > msg.Priority {
+		log.Printf("[%s] Suppressing ELECTION from lower-priority %s (%d > %d) — I am stable leader",
+			e.NodeID, msg.FromID, myPriority, msg.Priority)
+		go e.sendMessage(msg.FromAddr, Message{
+			Type:      "ANSWER",
+			FromID:    e.NodeID,
+			FromAddr:  e.Address,
+			Priority:  myPriority,
+			Term:      currentTerm,
+			Timestamp: time.Now(),
+		})
+		return
+	}
+
+	// Not the leader (or sender outranks us): normal Bully flow.
 	e.AdoptTermIfHigher(msg.Term)
 
 	if e.Priority > msg.Priority {
-		// Standard Bully: I have higher priority → suppress the sender and start my own election.
 		log.Printf("[%s] Sending ANSWER to %s (I have higher priority %d > %d)", e.NodeID, msg.FromID, e.Priority, msg.Priority)
 		e.mu.RLock()
 		t := e.CurrentTerm
 		e.mu.RUnlock()
-		answerMsg := Message{
+		go e.sendMessage(msg.FromAddr, Message{
 			Type:      "ANSWER",
 			FromID:    e.NodeID,
 			FromAddr:  e.Address,
 			Priority:  e.Priority,
 			Term:      t,
 			Timestamp: time.Now(),
-		}
-		go e.sendMessage(msg.FromAddr, answerMsg)
+		})
 		go e.StartElection()
 	} else {
 		log.Printf("[%s] Ignoring ELECTION from %s (equal or higher priority)", e.NodeID, msg.FromID)

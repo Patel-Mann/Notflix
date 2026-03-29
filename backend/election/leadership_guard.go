@@ -50,21 +50,27 @@ func (e *ElectionService) shouldDeferLeadershipClaim() bool {
 		if info.CurrentTerm > maxPeerTerm {
 			maxPeerTerm = info.CurrentTerm
 		}
+
+		if info.Priority > e.Priority {
+			log.Printf("[%s] Deferring leadership: active peer %s has higher priority (%d > %d)", e.NodeID, addr, info.Priority, e.Priority)
+			if info.CurrentTerm > myTerm {
+				e.adoptTerm(info.CurrentTerm)
+			}
+			return true
+		}
+
 		if info.IsLeader && info.LeaderAddr != "" && !strings.EqualFold(info.LeaderAddr, myAddr) {
-			if info.CurrentTerm > myTerm || (info.CurrentTerm == myTerm && info.LeaderID != myID) {
-				log.Printf("[%s] Deferring leadership: peer leader at %s (term %d)", e.NodeID, info.LeaderAddr, info.CurrentTerm)
-				if info.CurrentTerm > myTerm {
-					e.adoptTerm(info.CurrentTerm)
-				}
+			if info.Priority == e.Priority && info.LeaderID != myID {
+				// Same priority (shouldn't happen in pure bully, but just in case), defer to existing leader
+				log.Printf("[%s] Deferring: existing leader has same priority", e.NodeID)
 				return true
 			}
 		}
 	}
 
 	if maxPeerTerm > myTerm {
-		log.Printf("[%s] Deferring leadership: peers at higher term %d (local %d)", e.NodeID, maxPeerTerm, myTerm)
+		log.Printf("[%s] Adopting higher peer term %d (local was %d) to overthrow lower-priority nodes", e.NodeID, maxPeerTerm, myTerm)
 		e.adoptTerm(maxPeerTerm)
-		return true
 	}
 	return false
 }
