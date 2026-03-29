@@ -2,11 +2,13 @@ package auth
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/patel-mann/notflix/backend/common"
 	"github.com/patel-mann/notflix/backend/db"
+	"github.com/patel-mann/notflix/backend/replication"
 )
 
 func Register(w http.ResponseWriter, r *http.Request) {
@@ -51,12 +53,47 @@ func Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := replication.ReplicateIfLeader(replication.OpInsert, "users", map[string]interface{}{
+		"id":            user.ID,
+		"email":         user.Email,
+		"password_hash": user.PasswordHash,
+		"full_name":     user.FullName,
+		"is_admin":      user.IsAdmin,
+		"is_active":     user.IsActive,
+		"created_at":    user.CreatedAt,
+	}); err != nil {
+		db.DB.Delete(&db.User{}, user.ID)
+		if errors.Is(err, replication.ErrReplicationQuorum) {
+			common.RespondWithError(w, http.StatusServiceUnavailable, "Cluster replication failed (quorum)")
+			return
+		}
+		common.RespondWithError(w, http.StatusInternalServerError, "Cluster replication failed")
+		return
+	}
+
 	profile := db.Profile{
 		UserID:      user.ID,
 		ProfileName: "Main",
 		IsKids:      false,
 	}
-	db.DB.Create(&profile)
+	if err := db.DB.Create(&profile).Error; err != nil {
+		_ = replication.ReplicateIfLeader(replication.OpDelete, "users", map[string]uint{"id": user.ID})
+		db.DB.Delete(&db.User{}, user.ID)
+		common.RespondWithError(w, http.StatusInternalServerError, "Failed to create default profile")
+		return
+	}
+
+	if err := replication.ReplicateIfLeader(replication.OpInsert, "profiles", profile); err != nil {
+		_ = replication.ReplicateIfLeader(replication.OpDelete, "users", map[string]uint{"id": user.ID})
+		db.DB.Delete(&db.Profile{}, profile.ID)
+		db.DB.Delete(&db.User{}, user.ID)
+		if errors.Is(err, replication.ErrReplicationQuorum) {
+			common.RespondWithError(w, http.StatusServiceUnavailable, "Cluster replication failed (quorum)")
+			return
+		}
+		common.RespondWithError(w, http.StatusInternalServerError, "Cluster replication failed")
+		return
+	}
 
 	common.RespondWithSuccess(w, http.StatusCreated, "User registered successfully", user)
 }
