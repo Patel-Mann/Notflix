@@ -9,7 +9,7 @@ echo "Stopping Notflix cluster..."
 lsof -ti:8080 -ti:8081 -ti:8082 -ti:8083 2>/dev/null | xargs kill -9 2>/dev/null || true
 
 # Clean up database files
-rm -f /tmp/notflix-*.db 2>/dev/null || true
+rm -rf ./sqlite-data 2>/dev/null || true
 
 # Clean up election data
 rm -rf ./election-data 2>/dev/null || true

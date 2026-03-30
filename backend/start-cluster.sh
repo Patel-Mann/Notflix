@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 cleanup() {
     echo "Stopping all nodes..."
     lsof -ti:8080 -ti:8081 -ti:8082 -ti:8083 2>/dev/null | xargs kill -9 2>/dev/null || true
-    rm -f /tmp/notflix-*.db 2>/dev/null || true
+    rm -rf ./sqlite-data 2>/dev/null || true
     rm -rf ./election-data 2>/dev/null || true
     echo "Done"
 }
@@ -34,7 +34,7 @@ export CLUSTER_NODES=$CLUSTER
 export NODE_ID=node-1
 export NODE_ADDR=127.0.0.1:8080
 export PORT=:8080
-export DB_PATH=/tmp/notflix-1.db
+export DB_PATH=./sqlite-data/node-8080.db
 echo "Starting node-1 on :8080 (priority: 1)"
 go run . &
 sleep 2
@@ -43,7 +43,7 @@ sleep 2
 export NODE_ID=node-2
 export NODE_ADDR=127.0.0.1:8081
 export PORT=:8081
-export DB_PATH=/tmp/notflix-2.db
+export DB_PATH=./sqlite-data/node-8081.db
 echo "Starting node-2 on :8081 (priority: 2)"
 go run . &
 sleep 2
@@ -52,7 +52,7 @@ sleep 2
 export NODE_ID=node-3
 export NODE_ADDR=127.0.0.1:8082
 export PORT=:8082
-export DB_PATH=/tmp/notflix-3.db
+export DB_PATH=./sqlite-data/node-8082.db
 echo "Starting node-3 on :8082 (priority: 3)"
 go run . &
 sleep 2
@@ -61,7 +61,7 @@ sleep 2
 export NODE_ID=node-4
 export NODE_ADDR=127.0.0.1:8083
 export PORT=:8083
-export DB_PATH=/tmp/notflix-4.db
+export DB_PATH=./sqlite-data/node-8083.db
 echo "Starting node-4 on :8083 (priority: 4 - will become leader)"
 go run . &
 
