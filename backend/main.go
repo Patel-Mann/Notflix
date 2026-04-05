@@ -18,6 +18,7 @@ import (
 	"github.com/patel-mann/notflix/backend/election"
 	"github.com/patel-mann/notflix/backend/metadata"
 	"github.com/patel-mann/notflix/backend/replication"
+	"github.com/patel-mann/notflix/backend/rpc"
 	"github.com/patel-mann/notflix/backend/streaming"
 )
 
@@ -53,7 +54,11 @@ func main() {
 				}
 				go replicationService.StartReplicationHeartbeat()
 				go replicationService.StartCatchupWorker()
+
+				rpc.RegisterReplicationService(replicationService)
 			}
+
+			rpc.RegisterElectionService(electionService)
 
 			go electionService.MonitorLeader()
 
@@ -63,6 +68,10 @@ func main() {
 				electionService.DiscoverCluster(ctx)
 			}()
 		}
+	}
+
+	if err := rpc.StartRPCServer(); err != nil {
+		log.Printf("Warning: Failed to start RPC server: %v", err)
 	}
 
 	router := mux.NewRouter()
@@ -105,7 +114,6 @@ func main() {
 	api.HandleFunc("/content/{id}", metadata.GetContentByID).Methods("GET")
 	api.HandleFunc("/content/{id}", metadata.UpdateContent).Methods("PUT")
 	api.HandleFunc("/content/{id}", metadata.DeleteContent).Methods("DELETE")
-	api.HandleFunc("/content/{id}/view", metadata.IncrementViewCount).Methods("POST")
 
 	api.HandleFunc("/genres", metadata.GetAllGenres).Methods("GET")
 	api.HandleFunc("/genres", metadata.CreateGenre).Methods("POST")

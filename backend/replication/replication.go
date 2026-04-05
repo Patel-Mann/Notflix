@@ -1,8 +1,6 @@
 package replication
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/patel-mann/notflix/backend/db"
+	notflixrpc "github.com/patel-mann/notflix/backend/rpc"
 )
 
 type OperationType string
@@ -58,7 +56,9 @@ type ReplicationService struct {
 	mu             sync.RWMutex
 	nodeID         string
 	address        string
+	rpcAddress     string
 	clusterNodes   []string
+	rpcNodes       []string
 	followerAddrs  []string
 	outbox         []ReplicationOp
 	circuitBreaker *CircuitBreaker
@@ -81,7 +81,15 @@ func NewReplicationService(electionService electionInfo) (*ReplicationService, e
 	var err error
 	replicationOnce.Do(func() {
 		address := getEnv("NODE_ADDR", "127.0.0.1:8080")
+		rpcAddress := getEnv("RPC_PORT", ":8080")
+		if !strings.HasPrefix(rpcAddress, ":") {
+			rpcAddress = ":" + rpcAddress
+		}
+		rpcAddress = strings.TrimPrefix(address, ":127.0.0.1:") + strings.TrimPrefix(rpcAddress, ":")
+		rpcAddress = "127.0.0.1:" + rpcAddress
+
 		clusterNodes := parseNodes(getEnv("CLUSTER_NODES", ""))
+		rpcNodes := parseNodes(getEnv("RPC_NODES", ""))
 
 		var followerAddrs []string
 		for _, node := range clusterNodes {
@@ -93,7 +101,9 @@ func NewReplicationService(electionService electionInfo) (*ReplicationService, e
 		replicationInstance = &ReplicationService{
 			nodeID:         getEnv("NODE_ID", "node-1"),
 			address:        address,
+			rpcAddress:     rpcAddress,
 			clusterNodes:   clusterNodes,
+			rpcNodes:       rpcNodes,
 			followerAddrs:  followerAddrs,
 			outbox:         []ReplicationOp{},
 			circuitBreaker: NewCircuitBreaker(15*time.Second, 3),
@@ -107,7 +117,7 @@ func NewReplicationService(electionService electionInfo) (*ReplicationService, e
 			replicationInstance.circuitBreaker.RegisterFollower("", addr)
 		}
 
-		go replicationInstance.retryWorker()
+		go replicationInstance.syncWorker()
 
 		err = nil
 	})
@@ -128,40 +138,83 @@ func parseNodes(nodes string) []string {
 	return result
 }
 
-// followerQuorumTarget returns how many distinct follower ACKs are required before a write is committed.
-// REPLICATION_QUORUM=majority uses strict majority of followers. Default is 1 when followers exist.
-func followerQuorumTarget(followerCount int) int {
-	if followerCount == 0 {
-		return 0
+// ReplicateWithQuorum persists the op asynchronously (fire-and-forget).
+// The operation is queued to the outbox and processed by syncWorker.
+// This ensures only one DB write at a time, preventing SQLITE_BUSY errors.
+func (r *ReplicationService) ReplicateWithQuorum(opType OperationType, table string, data interface{}) error {
+	if r.election == nil || !r.election.IsCurrentLeader() {
+		return nil
 	}
-	q := strings.ToLower(strings.TrimSpace(os.Getenv("REPLICATION_QUORUM")))
-	if q == "majority" {
-		return followerCount/2 + 1
+
+	dataBytes, err := json.Marshal(data)
+	if err != nil {
+		log.Printf("[%s] Failed to marshal replication data: %v", r.nodeID, err)
+		return err
 	}
-	if v := os.Getenv("REPLICATION_MIN_ACKS"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			if n <= 0 {
-				return 0
-			}
-			if n > followerCount {
-				return followerCount
-			}
-			return n
+
+	op := ReplicationOp{
+		ID:        0,
+		Type:      opType,
+		Table:     table,
+		Data:      string(dataBytes),
+		CreatedAt: time.Now(),
+		Attempts:  0,
+	}
+
+	r.mu.Lock()
+	r.outbox = append(r.outbox, op)
+	outboxSize := len(r.outbox)
+	r.mu.Unlock()
+
+	log.Printf("[%s] Queued %s on %s (outbox size: %d)", r.nodeID, opType, table, outboxSize)
+	return nil
+}
+
+// syncWorker processes the outbox sequentially, one operation at a time.
+// This prevents SQLITE_BUSY by ensuring only one goroutine writes to the DB.
+func (r *ReplicationService) syncWorker() {
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+
+	for range ticker.C {
+		r.mu.Lock()
+		if len(r.outbox) == 0 {
+			r.mu.Unlock()
+			continue
 		}
+
+		op := r.outbox[0]
+		leaderTerm := int64(0)
+		if r.election != nil {
+			leaderTerm = r.election.GetCurrentTerm()
+		}
+		r.mu.Unlock()
+
+		entry := db.ReplicationLogEntry{
+			OpType:      string(op.Type),
+			EntityTable: op.Table,
+			Payload:     op.Data,
+		}
+		if err := db.DB.Create(&entry).Error; err != nil {
+			log.Printf("[%s] sync: replication log insert failed: %v (retrying...)", r.nodeID, err)
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+
+		if err := setLastAppliedLogID(entry.ID); err != nil {
+			log.Printf("[%s] sync: setLastApplied failed: %v", r.nodeID, err)
+		}
+
+		go r.sendToFollowers(op.Type, op.Table, op.Data, entry.ID, leaderTerm)
+
+		log.Printf("[%s] Synced %s on %s log_id=%d", r.nodeID, op.Type, op.Table, entry.ID)
+
+		r.mu.Lock()
+		if len(r.outbox) > 0 {
+			r.outbox = r.outbox[1:]
+		}
+		r.mu.Unlock()
 	}
-	return 1
-}
-
-func (r *ReplicationService) GetAddress() string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.address
-}
-
-func (r *ReplicationService) GetClusterNodes() []string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.clusterNodes
 }
 
 func (r *ReplicationService) ReplicateAsync(opType OperationType, table string, data interface{}) {
@@ -206,73 +259,6 @@ func (r *ReplicationService) ReplicateAsync(opType OperationType, table string, 
 	go r.sendToFollowers(opType, table, string(dataBytes), entry.ID, leaderTerm)
 }
 
-// ReplicateWithQuorum persists the op, waits for follower ACKs (per REPLICATION_QUORUM / REPLICATION_MIN_ACKS),
-// and returns ErrReplicationQuorum if the threshold is not met. On failure the new log row is removed.
-func (r *ReplicationService) ReplicateWithQuorum(opType OperationType, table string, data interface{}) error {
-	if r.election == nil || !r.election.IsCurrentLeader() {
-		return nil
-	}
-
-	dataBytes, err := json.Marshal(data)
-	if err != nil {
-		log.Printf("[%s] Failed to marshal replication data: %v", r.nodeID, err)
-		return err
-	}
-
-	entry := db.ReplicationLogEntry{
-		OpType:      string(opType),
-		EntityTable: table,
-		Payload:     string(dataBytes),
-	}
-	if err := db.DB.Create(&entry).Error; err != nil {
-		log.Printf("[%s] replication log insert failed: %v", r.nodeID, err)
-		return err
-	}
-
-	r.mu.RLock()
-	fc := len(r.followerAddrs)
-	r.mu.RUnlock()
-	minAcks := followerQuorumTarget(fc)
-	if minAcks == 0 {
-		setLastAppliedLogID(entry.ID)
-		leaderTerm := r.election.GetCurrentTerm()
-		go r.sendToFollowers(opType, table, string(dataBytes), entry.ID, leaderTerm)
-		return nil
-	}
-
-	leaderTerm := r.election.GetCurrentTerm()
-	msg := ReplicationMessage{
-		Type:       "REPLICATE",
-		LogID:      entry.ID,
-		LeaderTerm: leaderTerm,
-		Operation:  opType,
-		Table:      table,
-		Data:       string(dataBytes),
-		Timestamp:  time.Now(),
-	}
-	body, err := json.Marshal(msg)
-	if err != nil {
-		_ = deleteReplicationLogEntry(entry.ID)
-		return err
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
-
-	ok := r.sendToFollowersSync(ctx, body, minAcks)
-	if ok < minAcks {
-		if err := deleteReplicationLogEntry(entry.ID); err != nil {
-			log.Printf("[%s] rollback replication log id=%d: %v", r.nodeID, entry.ID, err)
-		}
-		return fmt.Errorf("%w: got %d acks, need %d", ErrReplicationQuorum, ok, minAcks)
-	}
-
-	setLastAppliedLogID(entry.ID)
-	go r.sendToFollowers(opType, table, string(dataBytes), entry.ID, leaderTerm)
-	log.Printf("[%s] Replicated %s on %s log_id=%d (quorum %d/%d)", r.nodeID, opType, table, entry.ID, ok, minAcks)
-	return nil
-}
-
 func (r *ReplicationService) sendToFollowers(opType OperationType, table, data string, logID int64, leaderTerm int64) {
 	r.mu.RLock()
 	followerAddrs := make([]string, len(r.followerAddrs))
@@ -296,7 +282,6 @@ func (r *ReplicationService) sendToFollowers(opType OperationType, table, data s
 
 	for _, addr := range followerAddrs {
 		if !r.circuitBreaker.IsAvailable(addr) {
-			log.Printf("[%s] Skipping %s (circuit open)", r.nodeID, addr)
 			continue
 		}
 
@@ -304,7 +289,6 @@ func (r *ReplicationService) sendToFollowers(opType OperationType, table, data s
 			err := r.sendReplication(address, body)
 			if err != nil {
 				r.circuitBreaker.RecordFailure(address)
-				log.Printf("[%s] Replication failed to %s: %v", r.nodeID, address, err)
 			} else {
 				r.circuitBreaker.RecordSuccess(address)
 			}
@@ -313,68 +297,11 @@ func (r *ReplicationService) sendToFollowers(opType OperationType, table, data s
 }
 
 func (r *ReplicationService) sendReplication(addr string, body []byte) error {
-	ctx, cancel := context.WithTimeout(context.Background(), r.httpClient.Timeout)
-	defer cancel()
-	return r.sendReplicationCtx(ctx, addr, body)
-}
-
-func (r *ReplicationService) sendReplicationCtx(ctx context.Context, addr string, reqBody []byte) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+"/replication/recv", bytes.NewReader(reqBody))
-	if err != nil {
+	var msg ReplicationMessage
+	if err := json.Unmarshal(body, &msg); err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := r.httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusOK {
-		return nil
-	}
-	// 409 = stale leader term (real conflict). Gap uses 503 so it is not confused with success paths.
-	snip, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	msg := strings.TrimSpace(string(snip))
-	if resp.StatusCode == http.StatusConflict {
-		return fmt.Errorf("unexpected status: %d: %s", resp.StatusCode, msg)
-	}
-	return fmt.Errorf("unexpected status: %d: %s", resp.StatusCode, msg)
-}
-
-func (r *ReplicationService) sendToFollowersSync(ctx context.Context, bodyTemplate []byte, minAcks int) int {
-	r.mu.RLock()
-	addrs := make([]string, len(r.followerAddrs))
-	copy(addrs, r.followerAddrs)
-	r.mu.RUnlock()
-
-	if minAcks <= 0 {
-		return 0
-	}
-
-	var okCount int32
-	var wg sync.WaitGroup
-	for _, addr := range addrs {
-		if !r.circuitBreaker.IsAvailable(addr) {
-			continue
-		}
-		wg.Add(1)
-		go func(address string) {
-			defer wg.Done()
-			bodyCopy := append([]byte(nil), bodyTemplate...)
-			err := r.sendReplicationCtx(ctx, address, bodyCopy)
-			if err != nil {
-				r.circuitBreaker.RecordFailure(address)
-				log.Printf("[%s] Quorum replication failed to %s: %v", r.nodeID, address, err)
-				return
-			}
-			r.circuitBreaker.RecordSuccess(address)
-			atomic.AddInt32(&okCount, 1)
-		}(addr)
-	}
-	wg.Wait()
-	return int(atomic.LoadInt32(&okCount))
+	return r.sendReplicationRPC(addr, &msg)
 }
 
 func (r *ReplicationService) HandleReplication(w http.ResponseWriter, req *http.Request) {
@@ -406,7 +333,6 @@ func (r *ReplicationService) HandleReplication(w http.ResponseWriter, req *http.
 			r.election.AdoptTermIfHigher(msg.LeaderTerm)
 		}
 		if r.election != nil && msg.LeaderTerm > 0 && msg.LeaderTerm < r.election.GetCurrentTerm() {
-			log.Printf("[%s] Reject REPLICATE log_id=%d stale leader term %d", r.nodeID, msg.LogID, msg.LeaderTerm)
 			http.Error(w, "stale term", http.StatusConflict)
 			return
 		}
@@ -472,7 +398,6 @@ func HandleCatchup(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "replication unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	// Any member may serve catch-up from its local replication_log (follower mirror or leader log).
 	afterStr := req.URL.Query().Get("after_id")
 	limitStr := req.URL.Query().Get("limit")
 	var afterID int64
@@ -511,84 +436,71 @@ func HandleCatchup(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *ReplicationService) fetchPeerLastApplied(addr string) (int64, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/replication/status", nil)
+	client, err := notflixrpc.DialRPC(addr)
 	if err != nil {
 		return 0, err
 	}
-	resp, err := r.httpClient.Do(req)
+	defer client.Close()
+
+	var status notflixrpc.Status
+	err = client.Call("Replication.GetStatus", struct{}{}, &status)
 	if err != nil {
 		return 0, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("status %d", resp.StatusCode)
-	}
-	var st ReplicationStatus
-	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
-		return 0, err
-	}
-	return st.LastAppliedLogID, nil
+	return status.LastAppliedID, nil
 }
 
-// findPeerWithMaxLog returns the reachable peer with the highest last_applied_log_id (excluding self).
 func (r *ReplicationService) findPeerWithMaxLog() (bestAddr string, maxLog int64) {
 	r.mu.RLock()
-	nodes := append([]string(nil), r.clusterNodes...)
+	httpNodes := append([]string(nil), r.clusterNodes...)
+	rpcNodes := append([]string(nil), r.rpcNodes...)
 	r.mu.RUnlock()
 	maxLog = -1
-	for _, addr := range nodes {
-		if addr == r.address {
+	for i, httpAddr := range httpNodes {
+		if httpAddr == r.address {
 			continue
 		}
-		la, err := r.fetchPeerLastApplied(addr)
+		var rpcAddr string
+		if i < len(rpcNodes) {
+			rpcAddr = rpcNodes[i]
+		} else {
+			rpcAddr = httpAddr
+		}
+		la, err := r.fetchPeerLastApplied(rpcAddr)
 		if err != nil {
 			continue
 		}
 		if la > maxLog {
 			maxLog = la
-			bestAddr = addr
+			bestAddr = httpAddr
 		}
 	}
 	return bestAddr, maxLog
 }
 
-// pullCatchupFromPeer fetches and applies replication_log entries after our last_applied from peerAddr.
 func (r *ReplicationService) pullCatchupFromPeer(peerAddr string) int {
 	if peerAddr == "" || peerAddr == r.address {
 		return 0
 	}
-	last := getLastAppliedLogID()
-	url := fmt.Sprintf("http://%s/replication/catchup?after_id=%d&limit=500", peerAddr, last)
-	resp, err := r.httpClient.Get(url)
+
+	rpcAddr := r.httpToRPCAddr(peerAddr)
+	client, err := notflixrpc.DialRPC(rpcAddr)
 	if err != nil {
-		log.Printf("[%s] catchup GET failed from %s: %v", r.nodeID, peerAddr, err)
+		log.Printf("[%s] RPC dial failed to %s: %v", r.nodeID, peerAddr, err)
 		return 0
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		log.Printf("[%s] catchup HTTP %d from %s", r.nodeID, resp.StatusCode, peerAddr)
+	defer client.Close()
+
+	last := getLastAppliedLogID()
+	var entries []notflixrpc.LogEntry
+	err = client.Call("Replication.GetCatchupEntries", notflixrpc.CatchupArgs{AfterID: last, Limit: 500}, &entries)
+	if err != nil {
+		log.Printf("[%s] catchup RPC failed from %s: %v", r.nodeID, peerAddr, err)
 		return 0
 	}
-	var body struct {
-		LeaderTerm int64 `json:"leader_term"`
-		Entries    []struct {
-			ID        int64  `json:"id"`
-			OpType    string `json:"op_type"`
-			TableName string `json:"table_name"`
-			Payload   string `json:"payload"`
-		} `json:"entries"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		log.Printf("[%s] catchup decode: %v", r.nodeID, err)
-		return 0
-	}
-	if r.election != nil && body.LeaderTerm > 0 {
-		r.election.AdoptTermIfHigher(body.LeaderTerm)
-	}
+
 	applied := 0
-	for _, ent := range body.Entries {
+	for _, ent := range entries {
 		last := getLastAppliedLogID()
 		if ent.ID <= last {
 			continue
@@ -615,8 +527,6 @@ func (r *ReplicationService) pullCatchupFromPeer(peerAddr string) int {
 	return applied
 }
 
-// SyncReplicationBeforeLeadership pulls from the most up-to-date peer until we match cluster max log
-// (or timeout). Prevents a high-priority but stale node from serving as leader with missing writes.
 func (r *ReplicationService) SyncReplicationBeforeLeadership() {
 	deadline := time.Now().Add(25 * time.Second)
 	for time.Now().Before(deadline) {
@@ -648,54 +558,6 @@ func (r *ReplicationService) PullCatchupFromLeader() {
 			break
 		}
 	}
-}
-
-func (r *ReplicationService) retryWorker() {
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-
-	for range ticker.C {
-		r.mu.Lock()
-		if len(r.outbox) == 0 {
-			r.mu.Unlock()
-			continue
-		}
-
-		var remaining []ReplicationOp
-		leaderTerm := int64(0)
-		if r.election != nil {
-			leaderTerm = r.election.GetCurrentTerm()
-		}
-		for _, op := range r.outbox {
-			op.Attempts++
-			backoff := time.Duration(min(pow(2, op.Attempts), 60)) * time.Second
-
-			if time.Since(op.CreatedAt) < backoff {
-				remaining = append(remaining, op)
-				continue
-			}
-
-			if op.Attempts >= 20 {
-				log.Printf("[%s] Dropping replication op after 20 attempts: %s on %s", r.nodeID, op.Type, op.Table)
-				continue
-			}
-
-			log.Printf("[%s] Retrying %s on %s (attempt %d)", r.nodeID, op.Type, op.Table, op.Attempts)
-			go r.sendToFollowers(op.Type, op.Table, op.Data, op.ID, leaderTerm)
-			remaining = append(remaining, op)
-		}
-
-		r.outbox = remaining
-		r.mu.Unlock()
-	}
-}
-
-func pow(base, exp int) int {
-	result := 1
-	for i := 0; i < exp; i++ {
-		result *= base
-	}
-	return result
 }
 
 func (r *ReplicationService) StartReplicationHeartbeat() {
@@ -800,6 +662,165 @@ func getEnv(key, defaultValue string) string {
 		return value
 	}
 	return defaultValue
+}
+
+func (r *ReplicationService) sendReplicationRPC(addr string, msg *ReplicationMessage) error {
+	rpcAddr := r.httpToRPCAddr(addr)
+	client, err := notflixrpc.DialRPC(rpcAddr)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+
+	args := notflixrpc.ReplArgs{
+		LogID:      msg.LogID,
+		LeaderTerm: msg.LeaderTerm,
+		Operation:  string(msg.Operation),
+		Table:      msg.Table,
+		Data:       msg.Data,
+	}
+
+	var reply notflixrpc.Empty
+	return client.Call("Replication.HandleReplication", args, &reply)
+}
+
+func (r *ReplicationService) httpToRPCAddr(httpAddr string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	for i, clusterAddr := range r.clusterNodes {
+		if clusterAddr == httpAddr && i < len(r.rpcNodes) {
+			return r.rpcNodes[i]
+		}
+	}
+	return httpAddr
+}
+
+func (r *ReplicationService) GetAddress() string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.address
+}
+
+func (r *ReplicationService) GetRPCAddress() string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.rpcAddress
+}
+
+func (r *ReplicationService) GetClusterNodes() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.clusterNodes
+}
+
+func (r *ReplicationService) GetRPCNodes() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.rpcNodes
+}
+
+func (r *ReplicationService) HandleRPCReplication(args *notflixrpc.ReplArgs) {
+	msg := ReplicationMessage{
+		Type:       "REPLICATE",
+		LogID:      args.LogID,
+		LeaderTerm: args.LeaderTerm,
+		Operation:  OperationType(args.Operation),
+		Table:      args.Table,
+		Data:       args.Data,
+		Timestamp:  time.Now(),
+	}
+
+	last := getLastAppliedLogID()
+	if msg.LogID <= last {
+		return
+	}
+
+	if msg.LogID > last+1 {
+		for i := 0; i < 80; i++ {
+			r.PullCatchupFromLeader()
+			last = getLastAppliedLogID()
+			if msg.LogID <= last {
+				return
+			}
+			if msg.LogID == last+1 {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		last = getLastAppliedLogID()
+		if msg.LogID > last+1 {
+			go r.PullCatchupFromLeader()
+			return
+		}
+	}
+
+	if err := ApplyLogEntry(msg.Operation, msg.Table, msg.Data); err != nil {
+		log.Printf("[%s] Apply log_id=%d failed: %v", r.nodeID, msg.LogID, err)
+		return
+	}
+
+	mirrorReplicationLog(msg.LogID, string(msg.Operation), msg.Table, msg.Data)
+	if err := setLastAppliedLogID(msg.LogID); err != nil {
+		log.Printf("[%s] set last applied: %v", r.nodeID, err)
+	}
+
+	log.Printf("[%s] Applied REPLICATE log_id=%d %s %s", r.nodeID, msg.LogID, msg.Operation, msg.Table)
+}
+
+func (r *ReplicationService) GetRPCCatchupEntries(afterID int64, limit int) []notflixrpc.LogEntry {
+	rows, err := fetchLogEntriesAfter(afterID, limit)
+	if err != nil {
+		return []notflixrpc.LogEntry{}
+	}
+
+	out := make([]notflixrpc.LogEntry, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, notflixrpc.LogEntry{
+			ID:        row.ID,
+			OpType:    row.OpType,
+			TableName: row.EntityTable,
+			Payload:   row.Payload,
+		})
+	}
+	return out
+}
+
+func (r *ReplicationService) GetRPCStatus() notflixrpc.Status {
+	r.mu.RLock()
+	followers := make([]string, len(r.followerAddrs))
+	copy(followers, r.followerAddrs)
+	r.mu.RUnlock()
+
+	return notflixrpc.Status{
+		NodeID:        r.nodeID,
+		Address:       r.address,
+		OutboxSize:    r.GetOutboxSize(),
+		LastAppliedID: getLastAppliedLogID(),
+		Followers:     followers,
+	}
+}
+
+func followerQuorumTarget(followerCount int) int {
+	if followerCount == 0 {
+		return 0
+	}
+	q := strings.ToLower(strings.TrimSpace(os.Getenv("REPLICATION_QUORUM")))
+	if q == "majority" {
+		return followerCount/2 + 1
+	}
+	if v := os.Getenv("REPLICATION_MIN_ACKS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			if n <= 0 {
+				return 0
+			}
+			if n > followerCount {
+				return followerCount
+			}
+			return n
+		}
+	}
+	return 1
 }
 
 func min(a, b int) int {

@@ -84,10 +84,6 @@ export const deleteContent = async (id) => {
   return request(`/api/content/${id}`, { method: 'DELETE' });
 };
 
-export const incrementViewCount = async (id) => {
-  return request(`/api/content/${id}/view`, { method: 'POST', body: '{}' });
-};
-
 export const getGenres = async () => {
   return request('/api/genres');
 };

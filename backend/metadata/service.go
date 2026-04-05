@@ -2,12 +2,11 @@ package metadata
 
 import (
 	"github.com/patel-mann/notflix/backend/db"
-	"gorm.io/gorm"
 )
 
 func GetAllContentDB(limit int) ([]db.Content, error) {
 	var content []db.Content
-	err := db.DB.Preload("Genres").Order("view_count DESC").Limit(limit).Find(&content).Error
+	err := db.DB.Preload("Genres").Order("id DESC").Limit(limit).Find(&content).Error
 	return content, err
 }
 
@@ -38,10 +37,6 @@ func GetContentByIDDB(id string) (*db.Content, error) {
 		return nil, err
 	}
 	return &content, nil
-}
-
-func IncrementViewCountDB(id string) error {
-	return db.DB.Model(&db.Content{}).Where("id = ?", id).Update("view_count", gorm.Expr("view_count + ?", 1)).Error
 }
 
 func SearchContentDB(query string) ([]db.Content, error) {

@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	notflixrpc "github.com/patel-mann/notflix/backend/rpc"
 )
 
 type Node struct {
@@ -34,12 +36,14 @@ type ElectionService struct {
 	mu           sync.RWMutex
 	NodeID       string
 	Address      string
+	RPCAddress   string
 	Priority     int64
 	IsLeader     bool
 	LeaderID     string
 	LeaderAddr   string
 	Nodes        map[string]*Node
 	ClusterNodes []string
+	RPCNodes     []string
 	DataDir      string
 
 	CurrentTerm int64
@@ -72,18 +76,33 @@ func NewElectionService(opts ...ElectionOption) (*ElectionService, error) {
 			clusterNodes = parseNodes(clusterNodesStr)
 		}
 
+		rpcNodesStr := os.Getenv("RPC_NODES")
+		var rpcNodes []string
+		if rpcNodesStr != "" {
+			rpcNodes = parseNodes(rpcNodesStr)
+		}
+
 		nodeID := getEnv("NODE_ID", "node-1")
 		priority := extractNodePriority(nodeID)
+		httpAddr := getEnv("NODE_ADDR", "127.0.0.1:8080")
+		rpcAddr := getEnv("RPC_PORT", ":8080")
+		if !strings.HasPrefix(rpcAddr, ":") {
+			rpcAddr = ":" + rpcAddr
+		}
+		portNum := strings.TrimPrefix(rpcAddr, ":")
+		rpcAddr = "127.0.0.1:" + portNum
 
 		electionInstance = &ElectionService{
 			NodeID:       nodeID,
-			Address:      getEnv("NODE_ADDR", "127.0.0.1:8080"),
+			Address:      httpAddr,
+			RPCAddress:   rpcAddr,
 			Priority:     priority,
 			IsLeader:     false,
 			LeaderID:     "",
 			LeaderAddr:   "",
 			Nodes:        make(map[string]*Node),
 			ClusterNodes: clusterNodes,
+			RPCNodes:     rpcNodes,
 			DataDir:      getEnv("ELECTION_DATA_DIR", "./election-data"),
 		}
 
@@ -156,6 +175,30 @@ func (e *ElectionService) GetClusterNodes() []string {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.ClusterNodes
+}
+
+func (e *ElectionService) GetRPCNodes() []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.RPCNodes
+}
+
+func (e *ElectionService) GetRPCAddress() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.RPCAddress
+}
+
+func (e *ElectionService) httpToRPCAddr(httpAddr string) string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	for i, clusterAddr := range e.ClusterNodes {
+		if clusterAddr == httpAddr && i < len(e.RPCNodes) {
+			return e.RPCNodes[i]
+		}
+	}
+	return httpAddr
 }
 
 func (e *ElectionService) IsCurrentLeader() bool {
@@ -290,18 +333,72 @@ func (e *ElectionService) waitForAnswers(electionTerm int64) {
 }
 
 func (e *ElectionService) sendMessage(addr string, msg Message) {
-	client := &http.Client{Timeout: 3 * time.Second}
-
-	body, err := json.Marshal(msg)
+	rpcAddr := e.httpToRPCAddr(addr)
+	client, err := notflixrpc.DialRPC(rpcAddr)
 	if err != nil {
 		return
 	}
+	defer client.Close()
 
-	resp, err := client.Post("http://"+addr+"/election/recv", "application/json", strings.NewReader(string(body)))
-	if err != nil {
-		return
+	rpcMsg := notflixrpc.Message{
+		Type:      msg.Type,
+		FromID:    msg.FromID,
+		FromAddr:  msg.FromAddr,
+		Priority:  msg.Priority,
+		Term:      msg.Term,
+		Timestamp: msg.Timestamp,
 	}
-	defer resp.Body.Close()
+
+	var reply notflixrpc.Empty
+	err = client.Call("Election.HandleMessage", rpcMsg, &reply)
+	if err != nil {
+		log.Printf("[%s] RPC call to %s failed: %v", e.NodeID, addr, err)
+	}
+}
+
+func (e *ElectionService) HandleRPCMessage(msg *notflixrpc.Message) {
+	e.mu.Lock()
+	e.Nodes[msg.FromID] = &Node{
+		ID:       msg.FromID,
+		Address:  msg.FromAddr,
+		Priority: msg.Priority,
+		LastSeen: time.Now(),
+	}
+	e.mu.Unlock()
+
+	m := Message{
+		Type:      msg.Type,
+		FromID:    msg.FromID,
+		FromAddr:  msg.FromAddr,
+		Priority:  msg.Priority,
+		Term:      msg.Term,
+		Timestamp: msg.Timestamp,
+	}
+
+	switch msg.Type {
+	case "ELECTION":
+		e.handleElectionMessage(m)
+	case "ANSWER":
+		e.handleAnswerMessage(m)
+	case "COORDINATOR":
+		e.handleCoordinatorMessage(m)
+	case "HEARTBEAT":
+		e.handleHeartbeatMessage(m)
+	}
+}
+
+func (e *ElectionService) GetRPCClusterInfo() notflixrpc.ClusterInfo {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return notflixrpc.ClusterInfo{
+		NodeID:      e.NodeID,
+		Address:     e.Address,
+		Priority:    e.Priority,
+		IsLeader:    e.IsLeader,
+		LeaderID:    e.LeaderID,
+		LeaderAddr:  e.LeaderAddr,
+		CurrentTerm: e.CurrentTerm,
+	}
 }
 
 func (e *ElectionService) HandleMessage(w http.ResponseWriter, r *http.Request) {

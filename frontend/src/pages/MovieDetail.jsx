@@ -42,7 +42,6 @@ export const MovieDetail = () => {
       const response = await api.getContentById(id);
       if (response.success) {
         setContent(response.data);
-        await api.incrementViewCount(id);
       }
     } catch (err) {
       console.error('Failed to load content:', err);

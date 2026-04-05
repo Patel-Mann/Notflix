@@ -2,23 +2,12 @@ package election
 
 import (
 	"context"
-	"encoding/json"
 	"log"
-	"net/http"
 	"strings"
 	"time"
+
+	notflixrpc "github.com/patel-mann/notflix/backend/rpc"
 )
-
-type peerClusterInfo struct {
-	NodeID      string `json:"node_id"`
-	Address     string `json:"address"`
-	Priority    int64  `json:"priority"`
-	CurrentTerm int64  `json:"current_term"`
-	LeaderID    string `json:"leader_id"`
-	LeaderAddr  string `json:"leader_addr"`
-	IsLeader    bool   `json:"is_leader"`
-}
-
 
 func (e *ElectionService) DiscoverCluster(ctx context.Context) {
 	if len(e.ClusterNodes) <= 1 {
@@ -39,62 +28,57 @@ func (e *ElectionService) DiscoverCluster(ctx context.Context) {
 		sawLiveLeader   bool
 	)
 
-	client := &http.Client{Timeout: 2 * time.Second}
-
 	for _, addr := range e.ClusterNodes {
 		if addr == e.Address {
 			continue
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/cluster/info", nil)
+
+		client, err := notflixrpc.DialRPC(addr)
 		if err != nil {
 			continue
 		}
-		resp, err := client.Do(req)
+
+		var info notflixrpc.ClusterInfo
+		err = client.Call("Election.GetClusterInfo", struct{}{}, &info)
+		client.Close()
 		if err != nil {
 			continue
 		}
-		func() {
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				return
+
+		if info.NodeID != "" && info.NodeID != e.NodeID {
+			peerAddr := info.Address
+			if peerAddr == "" {
+				peerAddr = addr
 			}
-			var info peerClusterInfo
-			if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
-				return
+			e.mu.Lock()
+			e.Nodes[info.NodeID] = &Node{
+				ID:       info.NodeID,
+				Address:  peerAddr,
+				Priority: info.Priority,
+				IsLeader: info.IsLeader,
+				LastSeen: time.Now(),
 			}
-			// Register the peer's real identity in our Nodes map.
-			if info.NodeID != "" && info.NodeID != e.NodeID {
-				peerAddr := info.Address
-				if peerAddr == "" {
-					peerAddr = addr // fallback to the address we connected to
-				}
-				e.mu.Lock()
-				e.Nodes[info.NodeID] = &Node{
-					ID:       info.NodeID,
-					Address:  peerAddr,
-					Priority: info.Priority,
-					IsLeader: info.IsLeader,
-					LastSeen: time.Now(),
-				}
-				e.mu.Unlock()
-			}
-			if info.CurrentTerm > maxTerm {
-				maxTerm = info.CurrentTerm
-			}
-			if info.IsLeader && info.LeaderAddr != "" {
-				sawLiveLeader = true
+			e.mu.Unlock()
+		}
+
+		if info.CurrentTerm > maxTerm {
+			maxTerm = info.CurrentTerm
+		}
+
+		if info.IsLeader && info.LeaderAddr != "" {
+			sawLiveLeader = true
+			foundLeaderID = info.LeaderID
+			foundLeaderAddr = info.LeaderAddr
+			foundLeaderTerm = info.CurrentTerm
+		}
+
+		if !info.IsLeader && info.LeaderAddr != "" && info.LeaderAddr != e.Address {
+			if foundLeaderAddr == "" {
 				foundLeaderID = info.LeaderID
 				foundLeaderAddr = info.LeaderAddr
 				foundLeaderTerm = info.CurrentTerm
 			}
-			if !info.IsLeader && info.LeaderAddr != "" && info.LeaderAddr != e.Address {
-				if foundLeaderAddr == "" {
-					foundLeaderID = info.LeaderID
-					foundLeaderAddr = info.LeaderAddr
-					foundLeaderTerm = info.CurrentTerm
-				}
-			}
-		}()
+		}
 	}
 
 	e.mu.Lock()

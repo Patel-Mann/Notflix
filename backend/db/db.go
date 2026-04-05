@@ -23,8 +23,8 @@ func InitDB() {
 	var db *gorm.DB
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		db, err = gorm.Open(sqlite.Open(dbPath), &gorm.Config{
-			Logger: logger.Default.LogMode(logger.Info),
+		db, err = gorm.Open(sqlite.Open(dbPath+"?_busy_timeout=30000&_journal_mode=WAL"), &gorm.Config{
+			Logger: logger.Default.LogMode(logger.Silent),
 		})
 		if err == nil {
 			DB = db
@@ -32,7 +32,7 @@ func InitDB() {
 		}
 
 		if attempt == maxAttempts {
-			log.Fatalf("Failed to connect to database after %d attempts: %v", maxAttempts, err)
+			log.Fatalf("Failed to connect to database after %d attempts: %v", err)
 		}
 
 		backoff := initialBackoff * time.Duration(attempt)

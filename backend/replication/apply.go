@@ -138,17 +138,6 @@ func applyUpdate(table string, payload string) error {
 		}
 		return db.DB.Model(&db.Genre{}).Where("id = ?", env.ID).Updates(env.Updates).Error
 	case "content":
-		var raw map[string]interface{}
-		if err := json.Unmarshal([]byte(payload), &raw); err != nil {
-			return err
-		}
-		if inc, ok := raw["increment_view"].(bool); ok && inc {
-			idf, ok := raw["id"].(float64)
-			if !ok {
-				return fmt.Errorf("content increment: id")
-			}
-			return db.DB.Model(&db.Content{}).Where("id = ?", uint(idf)).Update("view_count", gorm.Expr("view_count + ?", 1)).Error
-		}
 		var env struct {
 			ID       uint                   `json:"id"`
 			Updates  map[string]interface{} `json:"updates"`

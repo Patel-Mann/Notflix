@@ -11,7 +11,6 @@ import (
 	"github.com/patel-mann/notflix/backend/common"
 	"github.com/patel-mann/notflix/backend/db"
 	"github.com/patel-mann/notflix/backend/replication"
-	"gorm.io/gorm"
 )
 
 func GetAllContent(w http.ResponseWriter, r *http.Request) {
@@ -41,7 +40,7 @@ func GetAllContent(w http.ResponseWriter, r *http.Request) {
 		query = query.Where("type = ?", "movie")
 	}
 
-	query = query.Order("view_count DESC")
+	query = query.Order("id DESC")
 
 	if err := query.Find(&content).Error; err != nil {
 		common.RespondWithError(w, http.StatusInternalServerError, "Failed to get content")
@@ -61,7 +60,6 @@ func GetAllContent(w http.ResponseWriter, r *http.Request) {
 			IMDBRating:      c.IMDBRating,
 			ThumbnailURL:    c.ThumbnailURL,
 			IsFeatured:      c.IsFeatured,
-			ViewCount:       c.ViewCount,
 			Genres:          c.Genres,
 		}
 	}
@@ -281,37 +279,6 @@ func DeleteContent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	common.RespondWithSuccess(w, http.StatusOK, "Content deleted", nil)
-}
-
-func IncrementViewCount(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	id := vars["id"]
-
-	idUint, _ := strconv.ParseUint(id, 10, 32)
-	tx := db.DB.Begin()
-	if err := tx.Model(&db.Content{}).Where("id = ?", id).Update("view_count", gorm.Expr("view_count + ?", 1)).Error; err != nil {
-		tx.Rollback()
-		common.RespondWithError(w, http.StatusInternalServerError, "Failed to update view count")
-		return
-	}
-	if err := replication.ReplicateIfLeader(replication.OpUpdate, "content", map[string]interface{}{
-		"id":             float64(idUint),
-		"increment_view": true,
-	}); err != nil {
-		tx.Rollback()
-		if errors.Is(err, replication.ErrReplicationQuorum) {
-			common.RespondWithError(w, http.StatusServiceUnavailable, "Cluster replication failed (quorum)")
-			return
-		}
-		common.RespondWithError(w, http.StatusInternalServerError, "Cluster replication failed")
-		return
-	}
-	if err := tx.Commit().Error; err != nil {
-		common.RespondWithError(w, http.StatusInternalServerError, "Failed to commit view count")
-		return
-	}
-
-	common.RespondWithSuccess(w, http.StatusOK, "View count updated", nil)
 }
 
 func GetAllGenres(w http.ResponseWriter, r *http.Request) {
@@ -916,7 +883,6 @@ func Search(w http.ResponseWriter, r *http.Request) {
 			IMDBRating:      c.IMDBRating,
 			ThumbnailURL:    c.ThumbnailURL,
 			IsFeatured:      c.IsFeatured,
-			ViewCount:       c.ViewCount,
 			Genres:          c.Genres,
 		}
 	}
@@ -925,17 +891,15 @@ func Search(w http.ResponseWriter, r *http.Request) {
 }
 
 func GetStats(w http.ResponseWriter, r *http.Request) {
-	var totalUsers, totalContent, totalViews, totalMovies int64
+	var totalUsers, totalContent, totalMovies int64
 
 	db.DB.Model(&db.User{}).Count(&totalUsers)
 	db.DB.Model(&db.Content{}).Count(&totalContent)
-	db.DB.Model(&db.Content{}).Select("COALESCE(SUM(view_count), 0)").Row().Scan(&totalViews)
 	db.DB.Model(&db.Content{}).Where("type = ?", "movie").Count(&totalMovies)
 
 	common.RespondWithSuccess(w, http.StatusOK, "", map[string]interface{}{
 		"total_users":   totalUsers,
 		"total_content": totalContent,
-		"total_views":   totalViews,
 		"total_movies":  totalMovies,
 	})
 }
