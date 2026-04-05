@@ -10,6 +10,7 @@
   --text-muted: #7f849c;
   --blue: #89b4fa;
   --blue-dim: rgba(137,180,250,0.18);
+  --red: #f38ba8;
   --btn-bg: rgba(255,255,255,0.14);
   --btn-hover: rgba(255,255,255,0.22);
   --card-r: 12px;
@@ -871,6 +872,15 @@ button {
 .detail-fav:hover {
   background: rgba(255,255,255,0.1);
   border-color: rgba(255,255,255,0.6);
+}
+
+.detail-fav.active {
+  background: rgba(243,139,168,0.15);
+  border-color: var(--red);
+}
+
+.detail-fav.active:hover {
+  background: rgba(243,139,168,0.25);
 }
 
 .detail-fav svg {

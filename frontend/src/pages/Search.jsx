@@ -21,12 +21,13 @@ const SearchCard = ({ item, onClick }) => {
   const rating = item.imdb_rating;
   const year = item.release_year;
   const runtime = item.duration_minutes;
+  const thumbnailUrl = item.thumbnail_url || item.content_thumbnail_url || item.content_thumb_url;
 
   return (
     <div className="grid-card" onClick={onClick}>
       <div className="card-img">
-        {item.thumbnail_url ? (
-          <img src={api.getThumbnailUrl(item.thumbnail_url)} alt={title} />
+        {thumbnailUrl ? (
+          <img src={api.getThumbnailUrl(thumbnailUrl)} alt={title} />
         ) : (
           <div style={{ width: '100%', height: '100%', background: getBackdrop(item, item.id) }}></div>
         )}

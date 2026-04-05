@@ -101,7 +101,7 @@ type Favorite struct {
 	ContentID uint      `gorm:"index;not null" json:"content_id"`
 	AddedAt   time.Time `json:"added_at"`
 	Profile   Profile   `gorm:"foreignKey:ProfileID" json:"-"`
-	Content   Content   `gorm:"foreignKey:ContentID" json:"-"`
+	Content   Content   `gorm:"foreignKey:ContentID;references:ID" json:"content"`
 }
 
 func (Favorite) TableName() string {

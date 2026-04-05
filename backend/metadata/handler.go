@@ -650,6 +650,7 @@ func AddToFavorites(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	db.DB.Preload("Content").Preload("Content.Genres").First(&favorite, favorite.ID)
 	common.RespondWithSuccess(w, http.StatusCreated, "Added to favorites", favorite)
 }
 
@@ -667,12 +668,31 @@ func GetFavorites(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var favorites []db.Favorite
-	if err := db.DB.Where("profile_id = ?", pid).Preload("Content.Genres").Find(&favorites).Error; err != nil {
+	if err := db.DB.Where("profile_id = ?", pid).Find(&favorites).Error; err != nil {
 		common.RespondWithError(w, http.StatusInternalServerError, "Failed to get favorites")
 		return
 	}
 
-	common.RespondWithSuccess(w, http.StatusOK, "", favorites)
+	type FavoriteWithContent struct {
+		ID        uint       `json:"id"`
+		ProfileID uint       `json:"profile_id"`
+		ContentID uint       `json:"content_id"`
+		AddedAt   time.Time  `json:"added_at"`
+		Content   db.Content `json:"content"`
+	}
+
+	result := make([]FavoriteWithContent, len(favorites))
+	for i, f := range favorites {
+		result[i] = FavoriteWithContent{
+			ID:        f.ID,
+			ProfileID: f.ProfileID,
+			ContentID: f.ContentID,
+			AddedAt:   f.AddedAt,
+		}
+		db.DB.Preload("Genres").First(&result[i].Content, f.ContentID)
+	}
+
+	common.RespondWithSuccess(w, http.StatusOK, "", result)
 }
 
 func RemoveFromFavorites(w http.ResponseWriter, r *http.Request) {
@@ -788,16 +808,19 @@ func AddToWatchHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 type WatchHistoryWithContent struct {
-	ID              uint      `json:"id"`
-	ProfileID       uint      `json:"profile_id"`
-	ContentID       uint      `json:"content_id"`
-	ProgressSeconds int       `json:"progress_seconds"`
-	Completed       bool      `json:"completed"`
-	LastWatched     time.Time `json:"last_watched"`
-	ContentTitle    string    `json:"content_title"`
-	ContentThumb    string    `json:"content_thumbnail_url"`
-	ContentType     string    `json:"content_type"`
-	ContentRating   string    `json:"content_rating"`
+	ID                uint      `json:"id"`
+	ProfileID         uint      `json:"profile_id"`
+	ContentID         uint      `json:"content_id"`
+	ProgressSeconds   int       `json:"progress_seconds"`
+	Completed         bool      `json:"completed"`
+	LastWatched       time.Time `json:"last_watched"`
+	ContentTitle      string    `json:"content_title"`
+	ContentThumbURL   string    `json:"content_thumbnail_url"`
+	ContentType       string    `json:"content_type"`
+	ContentRating     string    `json:"content_rating"`
+	ContentIMDBRating *float64  `json:"content_imdb_rating"`
+	ContentYear       *int      `json:"content_release_year"`
+	ContentRuntime    *int      `json:"content_duration_minutes"`
 }
 
 func GetWatchHistory(w http.ResponseWriter, r *http.Request) {
@@ -815,7 +838,7 @@ func GetWatchHistory(w http.ResponseWriter, r *http.Request) {
 
 	var results []WatchHistoryWithContent
 	if err := db.DB.Table("watch_history").
-		Select("watch_history.id, watch_history.profile_id, watch_history.content_id, watch_history.progress_seconds, watch_history.completed, watch_history.last_watched, content.title as content_title, content.thumbnail_url as content_thumb, content.type as content_type, content.rating as content_rating").
+		Select("watch_history.id, watch_history.profile_id, watch_history.content_id, watch_history.progress_seconds, watch_history.completed, watch_history.last_watched, content.title as content_title, content.thumbnail_url as content_thumb_url, content.type as content_type, content.rating as content_rating, content.imdb_rating as content_imdb_rating, content.release_year as content_year, content.duration_minutes as content_runtime").
 		Joins("LEFT JOIN content ON watch_history.content_id = content.id").
 		Where("watch_history.profile_id = ?", pid).
 		Order("watch_history.last_watched DESC").

@@ -24,10 +24,18 @@ export const MovieDetail = () => {
   const [loading, setLoading] = useState(true);
   const [showVideo, setShowVideo] = useState(false);
   const [hasAddedToHistory, setHasAddedToHistory] = useState(false);
+  const [isFavorite, setIsFavorite] = useState(false);
+  const [favoriteId, setFavoriteId] = useState(null);
 
   useEffect(() => {
     loadContent();
   }, [id]);
+
+  useEffect(() => {
+    if (content && user?.profiles?.[0]) {
+      checkFavorite();
+    }
+  }, [content, user]);
 
   const loadContent = async () => {
     try {
@@ -40,6 +48,39 @@ export const MovieDetail = () => {
       console.error('Failed to load content:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const checkFavorite = async () => {
+    try {
+      const response = await api.getFavorites(user.profiles[0].id);
+      if (response.success) {
+        const found = response.data.find(f => f.content_id === parseInt(id));
+        setIsFavorite(!!found);
+        setFavoriteId(found?.id || null);
+      }
+    } catch (err) {
+      console.error('Failed to check favorite:', err);
+    }
+  };
+
+  const handleToggleFavorite = async () => {
+    if (!user?.profiles?.[0]) return;
+
+    try {
+      if (isFavorite && favoriteId) {
+        await api.removeFromFavorites(favoriteId);
+        setIsFavorite(false);
+        setFavoriteId(null);
+      } else {
+        const response = await api.addToFavorites(user.profiles[0].id, parseInt(id));
+        if (response.success && response.data?.id) {
+          setIsFavorite(true);
+          setFavoriteId(response.data.id);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to toggle favorite:', err);
     }
   };
 
@@ -135,8 +176,12 @@ export const MovieDetail = () => {
                 <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
                 Play
               </button>
-              <button className="detail-fav" title="Add to favorites">
-                <svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+              <button 
+                className={`detail-fav ${isFavorite ? 'active' : ''}`} 
+                title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                onClick={handleToggleFavorite}
+              >
+                <svg viewBox="0 0 24 24" fill={isFavorite ? 'var(--red)' : 'none'} stroke={isFavorite ? 'var(--red)' : 'currentColor'} strokeWidth="2"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
               </button>
             </div>
           </div>

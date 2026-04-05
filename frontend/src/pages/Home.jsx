@@ -51,9 +51,10 @@ const ContentGrid = ({ items, title, loading }) => {
           const contentItem = item.content || item;
           const itemId = item.content_id || contentItem.id;
           const itemTitle = contentItem.title || item.content_title || 'Untitled';
-          const itemRating = contentItem.imdb_rating || item.imdb_rating;
-          const itemYear = contentItem.release_year || item.release_year;
-          const itemRuntime = contentItem.duration_minutes || item.duration_minutes;
+          const itemRating = contentItem.imdb_rating || item.imdb_rating || item.content_imdb_rating;
+          const itemYear = contentItem.release_year || item.release_year || item.content_year;
+          const itemRuntime = contentItem.duration_minutes || item.duration_minutes || item.content_runtime;
+          const thumbnailUrl = contentItem.thumbnail_url || item.content_thumbnail_url || item.content_thumb_url;
           return (
             <div 
               key={item.id || itemId} 
@@ -61,9 +62,9 @@ const ContentGrid = ({ items, title, loading }) => {
               onClick={() => navigate(`/content/${itemId}`)}
             >
               <div className="card-img">
-                {(contentItem.thumbnail_url || item.content_thumbnail_url) ? (
+                {thumbnailUrl ? (
                   <img 
-                    src={api.getThumbnailUrl(contentItem.thumbnail_url || item.content_thumbnail_url)} 
+                    src={api.getThumbnailUrl(thumbnailUrl)} 
                     alt={itemTitle} 
                   />
                 ) : (
@@ -103,6 +104,24 @@ export const Home = () => {
 
   useEffect(() => {
     loadData();
+  }, [user]);
+
+  useEffect(() => {
+    const handleFocus = () => {
+      if (user?.profiles?.[0]) {
+        const profileId = user.profiles[0].id;
+        Promise.all([
+          api.getFavorites(profileId),
+          api.getWatchHistory(profileId)
+        ]).then(([favRes, histRes]) => {
+          if (favRes.success) setFavorites(favRes.data);
+          if (histRes.success) setWatchHistory(histRes.data);
+        }).catch(console.error);
+      }
+    };
+
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
   }, [user]);
 
   useEffect(() => {
