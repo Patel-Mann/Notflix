@@ -510,6 +510,91 @@ button {
   fill: rgba(255,255,255,0.9);
 }
 
+/* Content Grid */
+.content-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 16px;
+  padding: 0 40px;
+}
+
+.grid-card {
+  border-radius: var(--card-r);
+  overflow: hidden;
+  cursor: pointer;
+  background: var(--surface);
+  transition: transform 0.22s, box-shadow 0.22s;
+  position: relative;
+}
+
+.grid-card:hover {
+  transform: scale(1.04) translateY(-4px);
+  box-shadow: 0 16px 40px rgba(0,0,0,0.6);
+  z-index: 2;
+}
+
+.grid-card .card-img {
+  aspect-ratio: 2/3;
+}
+
+.grid-card .card-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.4s;
+}
+
+.grid-card:hover .card-img img {
+  transform: scale(1.06);
+}
+
+.grid-card-info {
+  padding: 10px 12px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.grid-card-details {
+  flex: 1;
+  min-width: 0;
+}
+
+.grid-card-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  margin-bottom: 4px;
+}
+
+.grid-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.grid-card-rating {
+  font-size: 0.75rem;
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.grid-card-year {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}
+
+.grid-card-runtime {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}
+
 /* Hero dots */
 .hero-dots {
   position: absolute;

@@ -1,10 +1,11 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import * as api from '../services/api';
 
 const getBackdrop = (item, index) => {
   if (item.thumbnail_url) return `url(${api.getThumbnailUrl(item.thumbnail_url)})`;
+  if (item.content?.thumbnail_url) return `url(${api.getThumbnailUrl(item.content.thumbnail_url)})`;
   const gradients = [
     'linear-gradient(145deg,#1a0a2e,#6b21a8)',
     'linear-gradient(145deg,#042f2e,#0d9488)',
@@ -16,17 +17,93 @@ const getBackdrop = (item, index) => {
   return gradients[index % gradients.length];
 };
 
+const ContentGrid = ({ items, title, loading }) => {
+  const navigate = useNavigate();
+
+  if (loading) {
+    return (
+      <section className="section">
+        <div className="sec-head">
+          <h2 className="sec-title">{title}</h2>
+        </div>
+        <div className="content-grid">
+          {[...Array(8)].map((_, i) => (
+            <div key={i} className="grid-card">
+              <div className="card-img" style={{ background: '#45475a' }}></div>
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  if (!items || items.length === 0) {
+    return null;
+  }
+
+  return (
+    <section className="section">
+      <div className="sec-head">
+        <h2 className="sec-title">{title}</h2>
+      </div>
+      <div className="content-grid">
+        {items.map((item, idx) => {
+          const contentItem = item.content || item;
+          const itemId = item.content_id || contentItem.id;
+          const itemTitle = contentItem.title || item.content_title || 'Untitled';
+          const itemRating = contentItem.imdb_rating || item.imdb_rating;
+          const itemYear = contentItem.release_year || item.release_year;
+          const itemRuntime = contentItem.duration_minutes || item.duration_minutes;
+          return (
+            <div 
+              key={item.id || itemId} 
+              className="grid-card"
+              onClick={() => navigate(`/content/${itemId}`)}
+            >
+              <div className="card-img">
+                {(contentItem.thumbnail_url || item.content_thumbnail_url) ? (
+                  <img 
+                    src={api.getThumbnailUrl(contentItem.thumbnail_url || item.content_thumbnail_url)} 
+                    alt={itemTitle} 
+                  />
+                ) : (
+                  <div style={{ width: '100%', height: '100%', background: getBackdrop(contentItem, idx) }}></div>
+                )}
+              </div>
+              <div className="card-play-pill">
+                <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+              </div>
+              <div className="grid-card-info">
+                <div className="grid-card-details">
+                  <span className="grid-card-title">{itemTitle}</span>
+                  <div className="grid-card-meta">
+                    {itemRating && <span className="grid-card-rating">★ {itemRating.toFixed(1)}</span>}
+                    {itemYear && <span className="grid-card-year">{itemYear}</span>}
+                    {itemRuntime && <span className="grid-card-runtime">{itemRuntime} min</span>}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+};
+
 export const Home = () => {
   const [content, setContent] = useState([]);
+  const [favorites, setFavorites] = useState([]);
+  const [watchHistory, setWatchHistory] = useState([]);
   const [loading, setLoading] = useState(true);
-  const { logout } = useAuth();
+  const [heroIndex, setHeroIndex] = useState(0);
+  const { user } = useAuth();
   const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
-  const [heroIndex, setHeroIndex] = useState(0);
 
   useEffect(() => {
-    loadContent();
-  }, []);
+    loadData();
+  }, [user]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -37,24 +114,27 @@ export const Home = () => {
     return () => clearInterval(timer);
   }, [content]);
 
-  const loadContent = async () => {
+  const loadData = async () => {
     setLoading(true);
     try {
       const response = await api.getContent();
       if (response.success) {
         setContent(response.data);
       }
+
+      if (user?.profiles?.[0]) {
+        const profileId = user.profiles[0].id;
+        const [favRes, histRes] = await Promise.all([
+          api.getFavorites(profileId),
+          api.getWatchHistory(profileId)
+        ]);
+        if (favRes.success) setFavorites(favRes.data);
+        if (histRes.success) setWatchHistory(histRes.data);
+      }
     } catch (err) {
-      console.error('Failed to load content:', err);
+      console.error('Failed to load data:', err);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleLogout = () => {
-    if (confirm('Are you sure you want to logout?')) {
-      logout();
-      navigate('/login');
     }
   };
 
@@ -64,27 +144,10 @@ export const Home = () => {
     }
   };
 
-  const genres = useMemo(() => {
-    const genreMap = {};
-    content.forEach((item) => {
-      if (item.genres) {
-        item.genres.forEach((g) => {
-          if (!genreMap[g.id]) {
-            genreMap[g.id] = { id: g.id, name: g.name, items: [] };
-          }
-          genreMap[g.id].items.push(item);
-        });
-      }
-    });
-    return Object.values(genreMap).slice(0, 6);
-  }, [content]);
-
   const heroItem = content[heroIndex];
-  const regular = content.slice(1);
 
   return (
     <div>
-      {/* Nav */}
       <nav className="nav">
         <div className="nav-bg"></div>
         <div className="nav-links">
@@ -108,7 +171,6 @@ export const Home = () => {
       </nav>
 
       <main>
-        {/* Hero */}
         {heroItem && (
           <section className="hero">
             <div 
@@ -134,9 +196,6 @@ export const Home = () => {
                   <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
                   Play
                 </button>
-                <button className="btn-wish" title="Add to wishlist">
-                  <svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
-                </button>
               </div>
             </div>
             <div className="hero-dots">
@@ -151,82 +210,23 @@ export const Home = () => {
           </section>
         )}
 
-        {/* Genre Sections */}
-        {!loading && genres.length > 0 && (
-          <>
-            {genres.map((genre) => (
-              <section key={genre.id} className="section">
-                <div className="sec-head">
-                  <h2 className="sec-title">{genre.name}</h2>
-                </div>
-                <div className="card-row">
-                  {genre.items.slice(0, 8).map((item) => (
-                    <div 
-                      key={item.id} 
-                      className="card"
-                      onClick={() => navigate(`/content/${item.id}`)}
-                    >
-                      <div className="card-img">
-                        {item.thumbnail_url ? (
-                          <img src={api.getThumbnailUrl(item.thumbnail_url)} alt={item.title} />
-                        ) : (
-                          <div style={{ width: '100%', height: '100%', background: getBackdrop(item, item.id) }}></div>
-                        )}
-                      </div>
-                      <div className="card-play-pill">
-                        <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            ))}
-          </>
-        )}
+        <ContentGrid 
+          items={watchHistory} 
+          title="Recently Watched" 
+          loading={loading && watchHistory.length === 0}
+        />
 
-        {/* Fallback if no genres */}
-        {!loading && content.length > 0 && genres.length === 0 && (
-          <section className="section">
-            <div className="sec-head">
-              <h2 className="sec-title">Trending Now</h2>
-            </div>
-            <div className="card-row">
-              {content.map((item) => (
-                <div 
-                  key={item.id} 
-                  className="card"
-                  onClick={() => navigate(`/content/${item.id}`)}
-                >
-                  <div className="card-img">
-                    {item.thumbnail_url ? (
-                      <img src={api.getThumbnailUrl(item.thumbnail_url)} alt={item.title} />
-                    ) : (
-                      <div style={{ width: '100%', height: '100%', background: getBackdrop(item, item.id) }}></div>
-                    )}
-                  </div>
-                  <div className="card-play-pill">
-                    <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
+        <ContentGrid 
+          items={favorites} 
+          title="My Favorites" 
+          loading={loading && favorites.length === 0}
+        />
 
-        {loading && (
-          <section className="section">
-            <div className="sec-head">
-              <h2 className="sec-title">Loading...</h2>
-            </div>
-            <div className="card-row">
-              {[...Array(6)].map((_, i) => (
-                <div key={i} className="card">
-                  <div className="card-img" style={{ background: '#45475a' }}></div>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
+        <ContentGrid 
+          items={content} 
+          title="Trending Now" 
+          loading={loading}
+        />
       </main>
     </div>
   );

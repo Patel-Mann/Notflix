@@ -16,6 +16,38 @@ const getBackdrop = (item, index) => {
   return gradients[index % gradients.length];
 };
 
+const SearchCard = ({ item, onClick }) => {
+  const title = item.title || 'Untitled';
+  const rating = item.imdb_rating;
+  const year = item.release_year;
+  const runtime = item.duration_minutes;
+
+  return (
+    <div className="grid-card" onClick={onClick}>
+      <div className="card-img">
+        {item.thumbnail_url ? (
+          <img src={api.getThumbnailUrl(item.thumbnail_url)} alt={title} />
+        ) : (
+          <div style={{ width: '100%', height: '100%', background: getBackdrop(item, item.id) }}></div>
+        )}
+      </div>
+      <div className="card-play-pill">
+        <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+      </div>
+      <div className="grid-card-info">
+        <div className="grid-card-details">
+          <span className="grid-card-title">{title}</span>
+          <div className="grid-card-meta">
+            {rating && <span className="grid-card-rating">★ {rating.toFixed(1)}</span>}
+            {year && <span className="grid-card-year">{year}</span>}
+            {runtime && <span className="grid-card-runtime">{runtime} min</span>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const Search = () => {
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState(searchParams.get('q') || '');
@@ -81,7 +113,6 @@ export const Search = () => {
 
   return (
     <div>
-      {/* Nav */}
       <nav className="nav">
         <div className="nav-bg"></div>
         <div className="nav-links">
@@ -110,9 +141,9 @@ export const Search = () => {
             <div className="sec-head">
               <h2 className="sec-title">Searching...</h2>
             </div>
-            <div className="card-row">
-              {[...Array(6)].map((_, i) => (
-                <div key={i} className="card">
+            <div className="content-grid">
+              {[...Array(8)].map((_, i) => (
+                <div key={i} className="grid-card">
                   <div className="card-img" style={{ background: '#45475a' }}></div>
                 </div>
               ))}
@@ -125,24 +156,13 @@ export const Search = () => {
             <div className="sec-head">
               <h2 className="sec-title">Results for "{query}"</h2>
             </div>
-            <div className="card-row">
+            <div className="content-grid">
               {results.map((item) => (
-                <div 
+                <SearchCard 
                   key={item.id} 
-                  className="card"
+                  item={item}
                   onClick={() => navigate(`/content/${item.id}`)}
-                >
-                  <div className="card-img">
-                    {item.thumbnail_url ? (
-                      <img src={api.getThumbnailUrl(item.thumbnail_url)} alt={item.title} />
-                    ) : (
-                      <div style={{ width: '100%', height: '100%', background: getBackdrop(item, item.id) }}></div>
-                    )}
-                  </div>
-                  <div className="card-play-pill">
-                    <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-                  </div>
-                </div>
+                />
               ))}
             </div>
           </section>
@@ -164,24 +184,13 @@ export const Search = () => {
             <div className="sec-head">
               <h2 className="sec-title">Browse All</h2>
             </div>
-            <div className="card-row">
+            <div className="content-grid">
               {content.map((item) => (
-                <div 
+                <SearchCard 
                   key={item.id} 
-                  className="card"
+                  item={item}
                   onClick={() => navigate(`/content/${item.id}`)}
-                >
-                  <div className="card-img">
-                    {item.thumbnail_url ? (
-                      <img src={api.getThumbnailUrl(item.thumbnail_url)} alt={item.title} />
-                    ) : (
-                      <div style={{ width: '100%', height: '100%', background: getBackdrop(item, item.id) }}></div>
-                    )}
-                  </div>
-                  <div className="card-play-pill">
-                    <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-                  </div>
-                </div>
+                />
               ))}
             </div>
           </section>
