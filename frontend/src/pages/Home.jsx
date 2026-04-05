@@ -4,7 +4,9 @@ import { useAuth } from '../context/AuthContext';
 import * as api from '../services/api';
 
 const getBackdrop = (item, index) => {
+  if (item.feature_image_url) return `url(${api.getThumbnailUrl(item.feature_image_url)})`;
   if (item.thumbnail_url) return `url(${api.getThumbnailUrl(item.thumbnail_url)})`;
+  if (item.content?.feature_image_url) return `url(${api.getThumbnailUrl(item.content.feature_image_url)})`;
   if (item.content?.thumbnail_url) return `url(${api.getThumbnailUrl(item.content.thumbnail_url)})`;
   const gradients = [
     'linear-gradient(145deg,#1a0a2e,#6b21a8)',

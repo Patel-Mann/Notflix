@@ -55,6 +55,7 @@ type Content struct {
 	Rating          string         `gorm:"size:10" json:"rating"`
 	IMDBRating      *float64       `gorm:"type:decimal(3,1)" json:"imdb_rating"`
 	ThumbnailURL    string         `gorm:"size:255" json:"thumbnail_url"`
+	FeatureImageURL string         `gorm:"size:255" json:"feature_image_url"`
 	VideoURL        string         `gorm:"size:255" json:"video_url"`
 	TrailerURL      string         `gorm:"size:255" json:"trailer_url"`
 	IsFeatured      bool           `gorm:"default:false" json:"is_featured"`
@@ -117,6 +118,7 @@ type ContentListItem struct {
 	Rating          string   `json:"rating"`
 	IMDBRating      *float64 `json:"imdb_rating"`
 	ThumbnailURL    string   `json:"thumbnail_url"`
+	FeatureImageURL string   `json:"feature_image_url"`
 	IsFeatured      bool     `json:"is_featured"`
 	Genres          []Genre  `json:"genres"`
 }

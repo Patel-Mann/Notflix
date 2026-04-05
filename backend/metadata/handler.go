@@ -59,6 +59,7 @@ func GetAllContent(w http.ResponseWriter, r *http.Request) {
 			Rating:          c.Rating,
 			IMDBRating:      c.IMDBRating,
 			ThumbnailURL:    c.ThumbnailURL,
+			FeatureImageURL: c.FeatureImageURL,
 			IsFeatured:      c.IsFeatured,
 			Genres:          c.Genres,
 		}
@@ -90,6 +91,7 @@ func CreateContent(w http.ResponseWriter, r *http.Request) {
 		Rating          string   `json:"rating"`
 		IMDBRating      *float64 `json:"imdb_rating"`
 		ThumbnailURL    string   `json:"thumbnail_url"`
+		FeatureImageURL string   `json:"feature_image_url"`
 		VideoURL        string   `json:"video_url"`
 		TrailerURL      string   `json:"trailer_url"`
 		IsFeatured      bool     `json:"is_featured"`
@@ -115,6 +117,7 @@ func CreateContent(w http.ResponseWriter, r *http.Request) {
 		Rating:          req.Rating,
 		IMDBRating:      req.IMDBRating,
 		ThumbnailURL:    req.ThumbnailURL,
+		FeatureImageURL: req.FeatureImageURL,
 		VideoURL:        req.VideoURL,
 		TrailerURL:      req.TrailerURL,
 		IsFeatured:      req.IsFeatured,
@@ -179,6 +182,7 @@ func UpdateContent(w http.ResponseWriter, r *http.Request) {
 		Rating          string   `json:"rating"`
 		IMDBRating      *float64 `json:"imdb_rating"`
 		ThumbnailURL    string   `json:"thumbnail_url"`
+		FeatureImageURL string   `json:"feature_image_url"`
 		VideoURL        string   `json:"video_url"`
 		TrailerURL      string   `json:"trailer_url"`
 		IsFeatured      bool     `json:"is_featured"`
@@ -191,16 +195,17 @@ func UpdateContent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	updates := map[string]interface{}{
-		"title":            req.Title,
-		"description":      req.Description,
-		"release_year":     req.ReleaseYear,
-		"duration_minutes": req.DurationMinutes,
-		"rating":           req.Rating,
-		"imdb_rating":      req.IMDBRating,
-		"thumbnail_url":    req.ThumbnailURL,
-		"video_url":        req.VideoURL,
-		"trailer_url":      req.TrailerURL,
-		"is_featured":      req.IsFeatured,
+		"title":             req.Title,
+		"description":       req.Description,
+		"release_year":      req.ReleaseYear,
+		"duration_minutes":  req.DurationMinutes,
+		"rating":            req.Rating,
+		"imdb_rating":       req.IMDBRating,
+		"thumbnail_url":     req.ThumbnailURL,
+		"feature_image_url": req.FeatureImageURL,
+		"video_url":         req.VideoURL,
+		"trailer_url":       req.TrailerURL,
+		"is_featured":       req.IsFeatured,
 	}
 
 	tx := db.DB.Begin()
@@ -882,6 +887,7 @@ func Search(w http.ResponseWriter, r *http.Request) {
 			Rating:          c.Rating,
 			IMDBRating:      c.IMDBRating,
 			ThumbnailURL:    c.ThumbnailURL,
+			FeatureImageURL: c.FeatureImageURL,
 			IsFeatured:      c.IsFeatured,
 			Genres:          c.Genres,
 		}

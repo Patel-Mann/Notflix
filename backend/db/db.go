@@ -108,21 +108,91 @@ func seedData() {
 	}
 	DB.Create(&genres)
 
-	content := Content{
-		Title:           "Agent 327: Operation Barbershop",
-		Description:     "Agent 327 is sent to a clandestine rendezvous in Rotterdam, Netherlands. After an altercation with an assassin, a routine mission becomes a matter of life and death.",
-		Type:            "movie",
-		ReleaseYear:     intPtr(2007),
-		DurationMinutes: intPtr(4),
-		Rating:          "R",
-		IMDBRating:      floatPtr(8.1),
-		ThumbnailURL:    "Agent_327_Operation_Barbershop/Agent_327_Operation_Barbershop.jpg",
-		VideoURL:        "Agent_327_Operation_Barbershop/Agent_327_Operation_Barbershop.mp4",
-		IsFeatured:      true,
+	movies := []Content{
+		{
+			Title:           "Agent 327: Operation Barbershop",
+			Description:     "Agent 327 is sent to a clandestine rendezvous in Rotterdam, Netherlands. After an altercation with an assassin, a routine mission becomes a matter of life or death.",
+			Type:            "movie",
+			ReleaseYear:     intPtr(2007),
+			DurationMinutes: intPtr(4),
+			Rating:          "R",
+			IMDBRating:      floatPtr(8.1),
+			ThumbnailURL:    "Agent_327_Operation_Barbershop/Agent_327_Operation_Barbershop_thumbnail.jpg",
+			FeatureImageURL: "Agent_327_Operation_Barbershop/Agent_327_Operation_Barbershop_feature.jpg",
+			VideoURL:        "Agent_327_Operation_Barbershop/Agent_327_Operation_Barbershop.mp4",
+			IsFeatured:      true,
+		},
+		{
+			Title:           "WING IT!",
+			Description:     "Three best friends share a dream of flying, but their lives on the ground seem to pull them apart. A heartwarming animated short about friendship and following your dreams.",
+			Type:            "movie",
+			ReleaseYear:     intPtr(2015),
+			DurationMinutes: intPtr(5),
+			Rating:          "PG",
+			IMDBRating:      floatPtr(7.5),
+			ThumbnailURL:    "Wing_It/WING_IT!_thumbnail.jpg",
+			FeatureImageURL: "Wing_It/WING_IT!_feature.jpg",
+			VideoURL:        "Wing_It/WING IT! - Blender Open Movie.mp4",
+			IsFeatured:      true,
+		},
+		{
+			Title:           "The Ocean Maker",
+			Description:     "In a world where all land has sunken beneath the endless waves, a young woman fights to protect the last remaining seed of life on Earth.",
+			Type:            "movie",
+			ReleaseYear:     intPtr(2014),
+			DurationMinutes: intPtr(8),
+			Rating:          "PG",
+			IMDBRating:      floatPtr(8.3),
+			ThumbnailURL:    "The_Ocean_Maker/The_Ocean_Maker_thumbnail.jpg",
+			FeatureImageURL: "The_Ocean_Maker/The_Ocean_Maker_feature.jpg",
+			VideoURL:        "The_Ocean_Maker/The Ocean Maker by Lucas Martell & Mighty Coconut.mp4",
+			IsFeatured:      true,
+		},
+		{
+			Title:           "Spring",
+			Description:     "A story about a Scottish deerhound, a llama, and a farmer who must work together to bring spring to their valley.",
+			Type:            "movie",
+			ReleaseYear:     intPtr(2019),
+			DurationMinutes: intPtr(9),
+			Rating:          "G",
+			IMDBRating:      floatPtr(8.4),
+			ThumbnailURL:    "Spring/Spring_thumbnail.jpg",
+			FeatureImageURL: "Spring/Spring_feature.jpg",
+			VideoURL:        "Spring/Spring - Blender Open Movie.mp4",
+			IsFeatured:      true,
+		},
+		{
+			Title:           "Le Gouffre",
+			Description:     "Two brothers venture into an abyss to rescue a drowning woman, discovering wonders and dangers in the depths below.",
+			Type:            "movie",
+			ReleaseYear:     intPtr(2014),
+			DurationMinutes: intPtr(5),
+			Rating:          "PG",
+			IMDBRating:      floatPtr(8.2),
+			ThumbnailURL:    "Le_Gouffre/Le_Gouffre_thumbnail.jpg",
+			FeatureImageURL: "Le_Gouffre/Le_Gouffre_feature.jpg",
+			VideoURL:        "Le_Gouffre/Le Gouffre by Lightning Boy Studio.mp4",
+			IsFeatured:      false,
+		},
+		{
+			Title:           "Chateau de Sable",
+			Description:     "A sand castle builder defends his masterpiece against the rising tide with extraordinary determination and creativity.",
+			Type:            "movie",
+			ReleaseYear:     intPtr(2016),
+			DurationMinutes: intPtr(6),
+			Rating:          "G",
+			IMDBRating:      floatPtr(7.8),
+			ThumbnailURL:    "Chateau_de_Sable/Chateau_de_Sable_thumbnail.jpg",
+			FeatureImageURL: "Chateau_de_Sable/Chateau_de_Sable_feature.jpg",
+			VideoURL:        "Chateau_de_Sable/Chateau de Sable (Sand Castle) by ESMA.mp4",
+			IsFeatured:      false,
+		},
 	}
-	DB.Create(&content)
 
-	DB.Create(&ContentGenre{ContentID: content.ID, GenreID: 9})
+	for _, movie := range movies {
+		DB.Create(&movie)
+		DB.Create(&ContentGenre{ContentID: movie.ID, GenreID: 9})
+	}
 
 	log.Println("Database seeded with initial data")
 }
