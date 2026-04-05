@@ -146,8 +146,4 @@ export const getStreamUrl = (id) => `${API_BASE}/stream/${id}`;
 
 export const getThumbnailUrl = (path) => path ? `${API_BASE}/thumbnail/${path}` : '';
 
-export const getClusterInfo = async () => request('/cluster/info');
-
-export const getReplicationStatus = async () => request('/replication/status');
-
 export { API_BASE };
