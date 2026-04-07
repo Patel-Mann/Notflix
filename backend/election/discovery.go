@@ -22,18 +22,24 @@ func (e *ElectionService) DiscoverCluster(ctx context.Context) {
 	e.mu.RUnlock()
 
 	var (
-		foundLeaderID   string
-		foundLeaderAddr string
-		foundLeaderTerm int64
-		sawLiveLeader   bool
+		foundLeaderID       string
+		foundLeaderAddr     string
+		foundLeaderTerm     int64
+		foundLeaderPriority int64
+		sawLiveLeader       bool
 	)
 
-	for _, addr := range e.ClusterNodes {
-		if addr == e.Address {
+	for idx, rpcAddr := range e.RPCNodes {
+		// Derive the corresponding HTTP address for this peer
+		httpAddr := rpcAddr
+		if idx < len(e.ClusterNodes) {
+			httpAddr = e.ClusterNodes[idx]
+		}
+		if httpAddr == e.Address {
 			continue
 		}
 
-		client, err := notflixrpc.DialRPC(addr)
+		client, err := notflixrpc.DialRPC(rpcAddr)
 		if err != nil {
 			continue
 		}
@@ -48,7 +54,7 @@ func (e *ElectionService) DiscoverCluster(ctx context.Context) {
 		if info.NodeID != "" && info.NodeID != e.NodeID {
 			peerAddr := info.Address
 			if peerAddr == "" {
-				peerAddr = addr
+				peerAddr = httpAddr
 			}
 			e.mu.Lock()
 			e.Nodes[info.NodeID] = &Node{
@@ -70,6 +76,7 @@ func (e *ElectionService) DiscoverCluster(ctx context.Context) {
 			foundLeaderID = info.LeaderID
 			foundLeaderAddr = info.LeaderAddr
 			foundLeaderTerm = info.CurrentTerm
+			foundLeaderPriority = info.Priority
 		}
 
 		if !info.IsLeader && info.LeaderAddr != "" && info.LeaderAddr != e.Address {
@@ -89,6 +96,14 @@ func (e *ElectionService) DiscoverCluster(ctx context.Context) {
 	e.mu.Unlock()
 
 	if sawLiveLeader && foundLeaderAddr != "" && !strings.EqualFold(foundLeaderAddr, e.Address) {
+		// Bully rule: if we outrank the discovered leader, challenge it
+		if e.Priority > foundLeaderPriority {
+			log.Printf("[%s] Discovery: found leader %s (priority %d) but I have higher priority %d — challenging",
+				e.NodeID, foundLeaderID, foundLeaderPriority, e.Priority)
+			e.AdoptTermIfHigher(foundLeaderTerm)
+			go e.StartElection()
+			return
+		}
 		e.mu.Lock()
 		e.IsLeader = false
 		e.LeaderID = foundLeaderID

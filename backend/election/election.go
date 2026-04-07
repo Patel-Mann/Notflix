@@ -474,7 +474,18 @@ func (e *ElectionService) handleElectionMessage(msg Message) {
 		return
 	}
 
-	// Not the leader (or sender outranks us): normal Bully flow.
+	// If the sender outranks us, step down immediately if we were the leader.
+	if msg.Priority > myPriority {
+		e.mu.Lock()
+		if e.IsLeader {
+			log.Printf("[%s] Stepped down: received ELECTION from higher-priority node %s", e.NodeID, msg.FromID)
+			e.IsLeader = false
+			e.LeaderID = ""
+			e.LeaderAddr = ""
+		}
+		e.mu.Unlock()
+	}
+
 	e.AdoptTermIfHigher(msg.Term)
 
 	if e.Priority > msg.Priority {
@@ -507,6 +518,13 @@ func (e *ElectionService) handleCoordinatorMessage(msg Message) {
 		log.Printf("[%s] Ignoring stale COORDINATOR from %s (term %d < local %d)", e.NodeID, msg.FromID, msg.Term, e.CurrentTerm)
 		return
 	}
+	
+	if e.Priority > msg.Priority {
+		e.mu.Unlock()
+		log.Printf("[%s] Rejecting COORDINATOR from %s because local priority %d > %d — challenging", e.NodeID, msg.FromID, e.Priority, msg.Priority)
+		go e.StartElection()
+		return
+	}
 	e.CurrentTerm = msg.Term
 	e.persistTerm()
 	e.IsLeader = false
@@ -521,6 +539,12 @@ func (e *ElectionService) handleHeartbeatMessage(msg Message) {
 	e.mu.Lock()
 	if msg.Term < e.CurrentTerm {
 		e.mu.Unlock()
+		return
+	}
+	if e.Priority > msg.Priority {
+		e.mu.Unlock()
+		log.Printf("[%s] Rejecting HEARTBEAT from %s because local priority %d > %d — challenging", e.NodeID, msg.FromID, e.Priority, msg.Priority)
+		go e.StartElection()
 		return
 	}
 	e.CurrentTerm = msg.Term

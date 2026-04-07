@@ -11,6 +11,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$BACKEND_ROOT"
 
+# Kill any existing processes from previous runs to release database locks
+if command -v taskkill.exe >/dev/null 2>&1; then
+  taskkill.exe //F //IM "notflix-demo-4nodes.exe" //T 2>/dev/null || true
+else
+  killall -9 "notflix-demo-4nodes" 2>/dev/null || true
+fi
+sleep 1
+
 DEMO_DATA="$BACKEND_ROOT/demo-data-4nodes"
 rm -rf "$DEMO_DATA" 2>/dev/null || true
 mkdir -p "$DEMO_DATA"
@@ -133,6 +141,26 @@ pid_for_port() {
     8083) echo "${PIDS[3]:-}" ;; 
     *) echo "" ;;
   esac
+}
+
+# Reliably kill a node by its HTTP port. Works on Git Bash / MSYS / WSL / Linux.
+kill_node_on_port() {
+  local port="$1"
+  # 1) Try bash kill via stored PID
+  local pid; pid="$(pid_for_port "$port")"
+  if [[ -n "$pid" ]]; then
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+  # 2) On Windows, find the real Windows PID via netstat and taskkill it
+  if command -v taskkill.exe >/dev/null 2>&1; then
+    local win_pid
+    win_pid=$(netstat -ano 2>/dev/null | grep "LISTENING" | grep ":${port} " | awk '{print $NF}' | head -1) || true
+    if [[ -n "$win_pid" && "$win_pid" =~ ^[0-9]+$ ]]; then
+      taskkill.exe //F //PID "$win_pid" 2>/dev/null || true
+    fi
+  fi
+  # Give OS time to release the port
+  sleep 1
 }
 
 start_node() {
@@ -392,14 +420,8 @@ LEADER_PID="$(pid_for_port "$LEADER_PORT")"
 step "Simulating hard crash of ${LEADER_ID} at :${LEADER_PORT}..."
 echo -e "    ${CRASH_ICON}  ${RED}${BOLD}Killing PID ${LEADER_PID} with SIGKILL (no graceful shutdown)${RESET}"
 
-if [[ -n "$LEADER_PID" ]] && kill -0 "$LEADER_PID" 2>/dev/null; then
-  kill -9 "$LEADER_PID" 2>/dev/null || true
-  pass "Leader process terminated instantly"
-else
-  fail "Could not signal leader PID"
-fi
-
-sleep 1
+kill_node_on_port "$LEADER_PORT"
+pass "Leader process terminated"
 
 # Verify it's actually dead
 step "Confirming the crashed node is unreachable..."
@@ -585,7 +607,7 @@ echo -e "    ${MAGENTA}TEST:${RESET} Restart the crashed node and verify it rejo
 echo -e "    ${MAGENTA}HOW:${RESET}  Restart the same binary with the same NODE_ID and DB_PATH."
 echo -e "          Wait for it to sync, then query its /api/genres to check data."
 echo -e "          A recovered node must:"
-echo -e "          a) Rejoin the cluster (NOT become leader -- node-3 is already stable)"
+echo -e "          a) Rejoin the cluster and preempt the current leader (priority wins)"
 echo -e "          b) Catch up on data it missed while it was down"
 echo -e "          The catchup worker runs every 4s and pulls missing log entries"
 echo -e "          from the current leader."
@@ -668,13 +690,10 @@ done
 
 step "Killing 2 followers to break quorum..."
 for kp in "${KILL_PORTS[@]}"; do
-  KP_PID="$(pid_for_port "$kp")"
   KNID=""
   for i in "${!PORTS[@]}"; do [[ "${PORTS[$i]}" == "$kp" ]] && KNID="${NODE_IDS[$i]}"; done
-  if [[ -n "$KP_PID" ]] && kill -0 "$KP_PID" 2>/dev/null; then
-    kill -9 "$KP_PID" 2>/dev/null || true
-    echo -e "    ${CRASH_ICON}  ${RED}Killed ${KNID} (:${kp}) PID ${KP_PID}${RESET}"
-  fi
+  kill_node_on_port "$kp"
+  echo -e "    ${CRASH_ICON}  ${RED}Killed ${KNID} (:${kp})${RESET}"
 done
 sleep 2
 
