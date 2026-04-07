@@ -49,4 +49,9 @@ type Status struct {
 	Followers     []string `msgpack:"followers"`
 }
 
+type ReplReply struct {
+	Ack           bool  `msgpack:"ack"`
+	LastAppliedID int64 `msgpack:"last_applied_id"`
+}
+
 type Empty struct{}

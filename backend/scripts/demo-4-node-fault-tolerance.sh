@@ -137,12 +137,15 @@ pid_for_port() {
 
 start_node() {
   local port="$1" node_id="$2"
+  local rpc_port=$((port + 10000))
   (
     export ELECTION_ENABLED=true
     export NODE_ID="$node_id"
     export NODE_ADDR="127.0.0.1:${port}"
     export PORT="${port}"
+    export RPC_PORT=":${rpc_port}"
     export CLUSTER_NODES="127.0.0.1:8080,127.0.0.1:8081,127.0.0.1:8082,127.0.0.1:8083"
+    export RPC_NODES="127.0.0.1:18080,127.0.0.1:18081,127.0.0.1:18082,127.0.0.1:18083"
     export DB_PATH="${DEMO_DATA}/node-${port}.db"
     export ELECTION_DATA_DIR="${DEMO_DATA}/election-${port}"
     mkdir -p "$ELECTION_DATA_DIR"
@@ -636,6 +639,118 @@ fi
 
 print_replication_table "Final replication log positions (all 4 nodes should match):"
 
+# ── 10. Synchronous Quorum Consistency ──────────────────────────────────────
+banner "STEP 10   Synchronous Quorum Consistency"
+echo ""
+echo -e "    ${MAGENTA}TEST:${RESET} Prove that writes require a MAJORITY of replica ACKs."
+echo -e "    ${MAGENTA}HOW:${RESET}  Kill 2 follower nodes so only leader + 1 follower are alive."
+echo -e "          With a 4-node cluster, quorum requires 3 ACKs (leader + 2 followers)."
+echo -e "          Attempt a write → expect ${RED}503 (quorum failure)${RESET}."
+echo -e "          Restart one follower (3 alive = quorum met) → expect ${GREEN}201 (success)${RESET}."
+echo ""
+
+# Find the current leader
+CURRENT_LEADER_PORT="$(leader_port)"
+CURRENT_LEADER_ADDR="127.0.0.1:${CURRENT_LEADER_PORT}"
+CURRENT_LEADER_JSON="$(cluster_info "$CURRENT_LEADER_PORT")"
+CURRENT_LEADER_ID="$(json_field "$CURRENT_LEADER_JSON" node_id)"
+
+# Identify 2 follower ports to kill
+KILL_PORTS=()
+KILL_NIDS=()
+KILL_PIDS_LIST=()
+for i in "${!PORTS[@]}"; do
+  if [[ "${PORTS[$i]}" != "$CURRENT_LEADER_PORT" && ${#KILL_PORTS[@]} -lt 2 ]]; then
+    KILL_PORTS+=("${PORTS[$i]}")
+    KILL_NIDS+=("${NODE_IDS[$i]}")
+  fi
+done
+
+step "Killing 2 followers to break quorum..."
+for kp in "${KILL_PORTS[@]}"; do
+  KP_PID="$(pid_for_port "$kp")"
+  KNID=""
+  for i in "${!PORTS[@]}"; do [[ "${PORTS[$i]}" == "$kp" ]] && KNID="${NODE_IDS[$i]}"; done
+  if [[ -n "$KP_PID" ]] && kill -0 "$KP_PID" 2>/dev/null; then
+    kill -9 "$KP_PID" 2>/dev/null || true
+    echo -e "    ${CRASH_ICON}  ${RED}Killed ${KNID} (:${kp}) PID ${KP_PID}${RESET}"
+  fi
+done
+sleep 2
+
+step "Verifying killed nodes are unreachable..."
+for kp in "${KILL_PORTS[@]}"; do
+  if curl -sf --connect-timeout 1 "http://127.0.0.1:${kp}/cluster/info" >/dev/null 2>&1; then
+    fail ":${kp} is still responding"
+  else
+    pass ":${kp} is confirmed unreachable"
+  fi
+done
+
+print_cluster_table "Cluster after killing 2 followers (only 2 of 4 alive):"
+
+step "Attempting write to leader with broken quorum (expect 503 failure)..."
+SLUG3="quorum-fail-$(date +%s)"
+BODY3=$(printf '{"name":"Quorum Fail %s","slug":"%s","description":"should fail - quorum broken"}' "$SLUG3" "$SLUG3")
+QFAIL_RESP="$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://${CURRENT_LEADER_ADDR}/api/genres" \
+  -H "Content-Type: application/json" \
+  -d "$BODY3")"
+
+if [[ "$QFAIL_RESP" == "503" ]]; then
+  pass "Write correctly REJECTED with HTTP 503 — quorum not met (2/3 needed)"
+  info "Synchronous quorum enforcement confirmed: leader refused to commit without majority"
+elif [[ "$QFAIL_RESP" == "201" || "$QFAIL_RESP" == "200" ]]; then
+  fail "Write succeeded (HTTP ${QFAIL_RESP}) — quorum should have blocked this"
+else
+  info "Got HTTP ${QFAIL_RESP} (expected 503 for quorum failure)"
+fi
+
+# Restart one of the killed followers to restore quorum
+RESTART_PORT="${KILL_PORTS[0]}"
+RESTART_NID="${KILL_NIDS[0]}"
+
+step "Restarting ${RESTART_NID} (:${RESTART_PORT}) to restore quorum (3/4 alive)..."
+start_node "${RESTART_PORT}" "${RESTART_NID}"
+
+if wait_for_http "${RESTART_PORT}"; then
+  pass "${RESTART_NID} is back online"
+else
+  fail "${RESTART_NID} failed to restart"
+fi
+
+step "Waiting 6s for election protocol to stabilize..."
+sleep 6
+
+# Re-determine leader in case it changed
+CURRENT_LEADER_PORT="$(leader_port)"
+CURRENT_LEADER_ADDR="127.0.0.1:${CURRENT_LEADER_PORT}"
+CURRENT_LEADER_JSON="$(cluster_info "$CURRENT_LEADER_PORT")"
+CURRENT_LEADER_ID="$(json_field "$CURRENT_LEADER_JSON" node_id)"
+
+print_cluster_table "Cluster after restoring one follower (3 of 4 alive = quorum possible):"
+
+step "Attempting write with restored quorum (expect 201 success)..."
+SLUG4="quorum-ok-$(date +%s)"
+BODY4=$(printf '{"name":"Quorum OK %s","slug":"%s","description":"should succeed - quorum restored"}' "$SLUG4" "$SLUG4")
+QOK_RESP="$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://${CURRENT_LEADER_ADDR}/api/genres" \
+  -H "Content-Type: application/json" \
+  -d "$BODY4")"
+
+if [[ "$QOK_RESP" == "201" || "$QOK_RESP" == "200" ]]; then
+  pass "Write SUCCEEDED with HTTP ${QOK_RESP} — quorum met (3/3 needed)"
+  info "Synchronous quorum replication working: majority ACKed before commit"
+else
+  fail "Write failed (HTTP ${QOK_RESP}) — expected success with quorum restored"
+fi
+
+step "Checking quorum status on leader..."
+QSTATUS="$(repl_status "$CURRENT_LEADER_PORT")"
+Q_ACKS="$(json_field "$QSTATUS" quorum_acks)"
+Q_REQ="$(json_field "$QSTATUS" quorum_required)"
+info "Last quorum result: ${Q_ACKS} ACKs / ${Q_REQ} required"
+
+print_replication_table "Replication log after quorum consistency test:"
+
 # ═══════════════════════════════════════════════════════════════════════════════
 #  INTERACTIVE -- keep cluster alive for TA to explore
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -648,7 +763,7 @@ trap cleanup INT TERM
 echo ""
 echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}"
 echo ""
-echo -e "    ${BOLD}${WHITE}If you want to try it yourself -- All 4 nodes are still running${RESET}"
+echo -e "    ${BOLD}${WHITE}If you want to try it yourself -- All nodes are still running${RESET}"
 echo ""
 echo -e "    ${BOLD}Cluster status (run in another terminal):${RESET}"
 echo -e "    ${CYAN}curl http://localhost:8080/cluster/info | jq .${RESET}"
@@ -656,7 +771,7 @@ echo -e "    ${CYAN}curl http://localhost:8081/cluster/info | jq .${RESET}"
 echo -e "    ${CYAN}curl http://localhost:8082/cluster/info | jq .${RESET}"
 echo -e "    ${CYAN}curl http://localhost:8083/cluster/info | jq .${RESET}"
 echo ""
-echo -e "    ${BOLD}Replication status:${RESET}"
+echo -e "    ${BOLD}Replication status (includes quorum_acks / quorum_required):${RESET}"
 echo -e "    ${CYAN}curl http://localhost:8080/replication/status | jq .${RESET}"
 echo -e "    ${CYAN}curl http://localhost:8081/replication/status | jq .${RESET}"
 echo -e "    ${CYAN}curl http://localhost:8082/replication/status | jq .${RESET}"

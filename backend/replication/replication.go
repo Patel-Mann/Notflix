@@ -53,19 +53,21 @@ type electionInfo interface {
 }
 
 type ReplicationService struct {
-	mu             sync.RWMutex
-	nodeID         string
-	address        string
-	rpcAddress     string
-	clusterNodes   []string
-	rpcNodes       []string
-	followerAddrs  []string
-	outbox         []ReplicationOp
-	circuitBreaker *CircuitBreaker
-	httpClient     *http.Client
-	replicating    bool
-	lastHeartbeat  time.Time
-	election       electionInfo
+	mu                 sync.RWMutex
+	nodeID             string
+	address            string
+	rpcAddress         string
+	clusterNodes       []string
+	rpcNodes           []string
+	followerAddrs      []string
+	outbox             []ReplicationOp
+	circuitBreaker     *CircuitBreaker
+	httpClient         *http.Client
+	replicating        bool
+	lastHeartbeat      time.Time
+	election           electionInfo
+	lastQuorumAcks     int
+	lastQuorumRequired int
 }
 
 var (
@@ -138,9 +140,11 @@ func parseNodes(nodes string) []string {
 	return result
 }
 
-// ReplicateWithQuorum persists the op asynchronously (fire-and-forget).
-// The operation is queued to the outbox and processed by syncWorker.
-// This ensures only one DB write at a time, preventing SQLITE_BUSY errors.
+// ReplicateWithQuorum performs synchronous quorum replication.
+// Writes to the leader's replication log (gives us log_id).
+// Fans out RPC calls to all followers in parallel.
+// Waits for a majority of the cluster to ACK (leader counts as 1).
+// Returns nil only if quorum is met; returns ErrReplicationQuorum otherwise.
 func (r *ReplicationService) ReplicateWithQuorum(opType OperationType, table string, data interface{}) error {
 	if r.election == nil || !r.election.IsCurrentLeader() {
 		return nil
@@ -152,22 +156,118 @@ func (r *ReplicationService) ReplicateWithQuorum(opType OperationType, table str
 		return err
 	}
 
-	op := ReplicationOp{
-		ID:        0,
-		Type:      opType,
-		Table:     table,
-		Data:      string(dataBytes),
-		CreatedAt: time.Now(),
-		Attempts:  0,
+	// Step 1: Write to leader's own replication log
+	entry := db.ReplicationLogEntry{
+		OpType:      string(opType),
+		EntityTable: table,
+		Payload:     string(dataBytes),
+	}
+	if err := db.DB.Create(&entry).Error; err != nil {
+		log.Printf("[%s] quorum: replication log insert failed: %v", r.nodeID, err)
+		return err
+	}
+	if err := setLastAppliedLogID(entry.ID); err != nil {
+		log.Printf("[%s] quorum: setLastApplied failed: %v", r.nodeID, err)
 	}
 
+	leaderTerm := r.election.GetCurrentTerm()
+
+	// Step 2: Determine quorum requirement
+	r.mu.RLock()
+	followerAddrs := make([]string, len(r.followerAddrs))
+	copy(followerAddrs, r.followerAddrs)
+	r.mu.RUnlock()
+
+	clusterSize := 1 + len(followerAddrs) // leader + followers
+	quorumNeeded := clusterSize/2 + 1     // majority
+	acks := 1                             // leader already wrote — counts as 1 ACK
+
+	log.Printf("[%s] Quorum replication log_id=%d %s on %s (cluster=%d, quorum=%d)",
+		r.nodeID, entry.ID, opType, table, clusterSize, quorumNeeded)
+
+	if len(followerAddrs) == 0 || acks >= quorumNeeded {
+		// Single-node cluster: quorum trivially met
+		r.mu.Lock()
+		r.lastQuorumAcks = acks
+		r.lastQuorumRequired = quorumNeeded
+		r.mu.Unlock()
+		return nil
+	}
+
+	// Step 3: Fan out RPCs to followers in parallel, collect ACKs
+	type ackResult struct {
+		addr string
+		ok   bool
+	}
+
+	ackCh := make(chan ackResult, len(followerAddrs))
+
+	for _, addr := range followerAddrs {
+		go func(address string) {
+			ok := r.sendReplicationSync(address, opType, table, string(dataBytes), entry.ID, leaderTerm)
+			if ok {
+				r.circuitBreaker.RecordSuccess(address)
+			} else {
+				r.circuitBreaker.RecordFailure(address)
+			}
+			ackCh <- ackResult{addr: address, ok: ok}
+		}(addr)
+	}
+
+	// Step 4: Wait for quorum or timeout
+	timeout := time.After(5 * time.Second)
+	received := 0
+	for received < len(followerAddrs) {
+		select {
+		case res := <-ackCh:
+			received++
+			if res.ok {
+				acks++
+				log.Printf("[%s] Quorum ACK from %s (acks=%d/%d)", r.nodeID, res.addr, acks, quorumNeeded)
+			} else {
+				log.Printf("[%s] Quorum NACK from %s (acks=%d/%d)", r.nodeID, res.addr, acks, quorumNeeded)
+			}
+			if acks >= quorumNeeded {
+				// Quorum met — drain remaining in background
+				go func() {
+					for received < len(followerAddrs) {
+						<-ackCh
+						received++
+					}
+				}()
+				r.mu.Lock()
+				r.lastQuorumAcks = acks
+				r.lastQuorumRequired = quorumNeeded
+				r.mu.Unlock()
+				log.Printf("[%s] ✓ Quorum MET for log_id=%d (%d/%d)", r.nodeID, entry.ID, acks, quorumNeeded)
+				return nil
+			}
+		case <-timeout:
+			r.mu.Lock()
+			r.lastQuorumAcks = acks
+			r.lastQuorumRequired = quorumNeeded
+			r.mu.Unlock()
+			log.Printf("[%s] ✗ Quorum TIMEOUT for log_id=%d (%d/%d) — rolling back", r.nodeID, entry.ID, acks, quorumNeeded)
+			// Rollback: remove from leader's log
+			deleteReplicationLogEntry(entry.ID)
+			return ErrReplicationQuorum
+		}
+	}
+
+	// All responses received but quorum never met
 	r.mu.Lock()
-	r.outbox = append(r.outbox, op)
-	outboxSize := len(r.outbox)
+	r.lastQuorumAcks = acks
+	r.lastQuorumRequired = quorumNeeded
 	r.mu.Unlock()
 
-	log.Printf("[%s] Queued %s on %s (outbox size: %d)", r.nodeID, opType, table, outboxSize)
-	return nil
+	if acks >= quorumNeeded {
+		log.Printf("[%s] ✓ Quorum MET for log_id=%d (%d/%d)", r.nodeID, entry.ID, acks, quorumNeeded)
+		return nil
+	}
+
+	log.Printf("[%s] ✗ Quorum FAILED for log_id=%d (%d/%d) — rolling back", r.nodeID, entry.ID, acks, quorumNeeded)
+	deleteReplicationLogEntry(entry.ID)
+	return ErrReplicationQuorum
 }
 
 // syncWorker processes the outbox sequentially, one operation at a time.
@@ -636,6 +736,8 @@ type ReplicationStatus struct {
 	OutboxSize       int               `json:"outbox_size"`
 	LastAppliedLogID int64             `json:"last_applied_log_id"`
 	CircuitBreakers  map[string]string `json:"circuit_breakers"`
+	QuorumAcks       int               `json:"quorum_acks"`
+	QuorumRequired   int               `json:"quorum_required"`
 }
 
 func GetReplicationStatus(w http.ResponseWriter, req *http.Request) {
@@ -645,12 +747,19 @@ func GetReplicationStatus(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	rs.mu.RLock()
+	qAcks := rs.lastQuorumAcks
+	qReq := rs.lastQuorumRequired
+	rs.mu.RUnlock()
+
 	status := ReplicationStatus{
 		NodeID:           rs.nodeID,
 		Address:          rs.address,
 		OutboxSize:       rs.GetOutboxSize(),
 		LastAppliedLogID: getLastAppliedLogID(),
 		CircuitBreakers:  rs.GetCircuitBreakerStatus(),
+		QuorumAcks:       qAcks,
+		QuorumRequired:   qReq,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -680,8 +789,32 @@ func (r *ReplicationService) sendReplicationRPC(addr string, msg *ReplicationMes
 		Data:       msg.Data,
 	}
 
-	var reply notflixrpc.Empty
+	var reply notflixrpc.ReplReply
 	return client.Call("Replication.HandleReplication", args, &reply)
+}
+
+// sendReplicationSync sends a replication RPC and returns true if the follower ACKed.
+func (r *ReplicationService) sendReplicationSync(addr string, opType OperationType, table, data string, logID, leaderTerm int64) bool {
+	rpcAddr := r.httpToRPCAddr(addr)
+	client, err := notflixrpc.DialRPC(rpcAddr)
+	if err != nil {
+		return false
+	}
+	defer client.Close()
+
+	args := notflixrpc.ReplArgs{
+		LogID:      logID,
+		LeaderTerm: leaderTerm,
+		Operation:  string(opType),
+		Table:      table,
+		Data:       data,
+	}
+
+	var reply notflixrpc.ReplReply
+	if err := client.Call("Replication.HandleReplication", args, &reply); err != nil {
+		return false
+	}
+	return reply.Ack
 }
 
 func (r *ReplicationService) httpToRPCAddr(httpAddr string) string {
@@ -720,7 +853,7 @@ func (r *ReplicationService) GetRPCNodes() []string {
 	return r.rpcNodes
 }
 
-func (r *ReplicationService) HandleRPCReplication(args *notflixrpc.ReplArgs) {
+func (r *ReplicationService) HandleRPCReplication(args *notflixrpc.ReplArgs) int64 {
 	msg := ReplicationMessage{
 		Type:       "REPLICATE",
 		LogID:      args.LogID,
@@ -733,7 +866,7 @@ func (r *ReplicationService) HandleRPCReplication(args *notflixrpc.ReplArgs) {
 
 	last := getLastAppliedLogID()
 	if msg.LogID <= last {
-		return
+		return last
 	}
 
 	if msg.LogID > last+1 {
@@ -741,7 +874,7 @@ func (r *ReplicationService) HandleRPCReplication(args *notflixrpc.ReplArgs) {
 			r.PullCatchupFromLeader()
 			last = getLastAppliedLogID()
 			if msg.LogID <= last {
-				return
+				return last
 			}
 			if msg.LogID == last+1 {
 				break
@@ -751,13 +884,13 @@ func (r *ReplicationService) HandleRPCReplication(args *notflixrpc.ReplArgs) {
 		last = getLastAppliedLogID()
 		if msg.LogID > last+1 {
 			go r.PullCatchupFromLeader()
-			return
+			return last
 		}
 	}
 
 	if err := ApplyLogEntry(msg.Operation, msg.Table, msg.Data); err != nil {
 		log.Printf("[%s] Apply log_id=%d failed: %v", r.nodeID, msg.LogID, err)
-		return
+		return getLastAppliedLogID()
 	}
 
 	mirrorReplicationLog(msg.LogID, string(msg.Operation), msg.Table, msg.Data)
@@ -766,6 +899,7 @@ func (r *ReplicationService) HandleRPCReplication(args *notflixrpc.ReplArgs) {
 	}
 
 	log.Printf("[%s] Applied REPLICATE log_id=%d %s %s", r.nodeID, msg.LogID, msg.Operation, msg.Table)
+	return getLastAppliedLogID()
 }
 
 func (r *ReplicationService) GetRPCCatchupEntries(afterID int64, limit int) []notflixrpc.LogEntry {
