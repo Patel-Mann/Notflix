@@ -14,6 +14,7 @@ import (
 
 	"github.com/patel-mann/notflix/backend/db"
 	notflixrpc "github.com/patel-mann/notflix/backend/rpc"
+	"gorm.io/gorm"
 )
 
 type OperationType string
@@ -146,6 +147,19 @@ func parseNodes(nodes string) []string {
 // Waits for a majority of the cluster to ACK (leader counts as 1).
 // Returns nil only if quorum is met; returns ErrReplicationQuorum otherwise.
 func (r *ReplicationService) ReplicateWithQuorum(opType OperationType, table string, data interface{}) error {
+	return r.replicateWithQuorumUsingDB(db.DB, opType, table, data, false)
+}
+
+// ReplicateWithQuorumTx is the transaction-safe variant used when the caller is
+// already inside a DB transaction. It ensures the replication log insert (and
+// cluster_state update) happen on the same SQLite connection, avoiding SQLITE_BUSY.
+//
+// The caller is responsible for committing/rolling back the transaction.
+func (r *ReplicationService) ReplicateWithQuorumTx(tx *gorm.DB, opType OperationType, table string, data interface{}) error {
+	return r.replicateWithQuorumUsingDB(tx, opType, table, data, true)
+}
+
+func (r *ReplicationService) replicateWithQuorumUsingDB(writeDB *gorm.DB, opType OperationType, table string, data interface{}, txMode bool) error {
 	if r.election == nil || !r.election.IsCurrentLeader() {
 		return nil
 	}
@@ -162,11 +176,14 @@ func (r *ReplicationService) ReplicateWithQuorum(opType OperationType, table str
 		EntityTable: table,
 		Payload:     string(dataBytes),
 	}
-	if err := db.DB.Create(&entry).Error; err != nil {
+	if writeDB == nil {
+		writeDB = db.DB
+	}
+	if err := writeDB.Create(&entry).Error; err != nil {
 		log.Printf("[%s] quorum: replication log insert failed: %v", r.nodeID, err)
 		return err
 	}
-	if err := setLastAppliedLogID(entry.ID); err != nil {
+	if err := setLastAppliedLogIDWith(writeDB, entry.ID); err != nil {
 		log.Printf("[%s] quorum: setLastApplied failed: %v", r.nodeID, err)
 	}
 
@@ -248,8 +265,12 @@ func (r *ReplicationService) ReplicateWithQuorum(opType OperationType, table str
 			r.lastQuorumRequired = quorumNeeded
 			r.mu.Unlock()
 			log.Printf("[%s] ✗ Quorum TIMEOUT for log_id=%d (%d/%d) — rolling back", r.nodeID, entry.ID, acks, quorumNeeded)
-			// Rollback: remove from leader's log
-			deleteReplicationLogEntry(entry.ID)
+			// In txMode, the caller should rollback the transaction, which will also
+			// rollback the replication_log insert and cluster_state update.
+			if !txMode {
+				// Rollback: remove from leader's log
+				deleteReplicationLogEntry(entry.ID)
+			}
 			return ErrReplicationQuorum
 		}
 	}
@@ -266,7 +287,9 @@ func (r *ReplicationService) ReplicateWithQuorum(opType OperationType, table str
 	}
 
 	log.Printf("[%s] ✗ Quorum FAILED for log_id=%d (%d/%d) — rolling back", r.nodeID, entry.ID, acks, quorumNeeded)
-	deleteReplicationLogEntry(entry.ID)
+	if !txMode {
+		deleteReplicationLogEntry(entry.ID)
+	}
 	return ErrReplicationQuorum
 }
 
