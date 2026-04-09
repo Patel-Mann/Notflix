@@ -79,12 +79,20 @@ func (e *ElectionService) DiscoverCluster(ctx context.Context) {
 			foundLeaderPriority = info.Priority
 		}
 
+		// Track leader reported by followers — also capture their reported leader's priority
 		if !info.IsLeader && info.LeaderAddr != "" && info.LeaderAddr != e.Address {
 			if foundLeaderAddr == "" {
 				foundLeaderID = info.LeaderID
 				foundLeaderAddr = info.LeaderAddr
 				foundLeaderTerm = info.CurrentTerm
 			}
+			// If a follower reports a leader, we need to know the leader's priority.
+			// Look up the leader node in our discovered nodes table.
+			e.mu.RLock()
+			if leaderNode, ok := e.Nodes[info.LeaderID]; ok && leaderNode.Priority > 0 {
+				foundLeaderPriority = leaderNode.Priority
+			}
+			e.mu.RUnlock()
 		}
 	}
 
@@ -95,26 +103,49 @@ func (e *ElectionService) DiscoverCluster(ctx context.Context) {
 	}
 	e.mu.Unlock()
 
-	if sawLiveLeader && foundLeaderAddr != "" && !strings.EqualFold(foundLeaderAddr, e.Address) {
-		// Bully rule: if we outrank the discovered leader, challenge it
-		if e.Priority > foundLeaderPriority {
-			log.Printf("[%s] Discovery: found leader %s (priority %d) but I have higher priority %d — challenging",
+	// -------------------------------------------------------------------
+	// Bully algorithm: a rejoining node with higher priority MUST challenge
+	// the current leader, regardless of how we discovered that leader
+	// (directly or via follower reports).
+	// -------------------------------------------------------------------
+
+	if foundLeaderAddr != "" && !strings.EqualFold(foundLeaderAddr, e.Address) {
+		// If we know the leader's priority and we outrank it — challenge (Bully rule)
+		if foundLeaderPriority > 0 && e.Priority > foundLeaderPriority {
+			log.Printf("[%s] BULLY: discovered leader %s (priority %d) but I have higher priority %d — triggering election",
 				e.NodeID, foundLeaderID, foundLeaderPriority, e.Priority)
 			e.AdoptTermIfHigher(foundLeaderTerm)
 			go e.StartElection()
 			return
 		}
-		e.mu.Lock()
-		e.IsLeader = false
-		e.LeaderID = foundLeaderID
-		e.LeaderAddr = foundLeaderAddr
-		if foundLeaderTerm > e.CurrentTerm {
-			e.CurrentTerm = foundLeaderTerm
-			e.persistTerm()
+
+		// If we couldn't determine the leader's priority (only heard from followers
+		// who don't report leader priority), derive it from the leader's node-ID.
+		if foundLeaderPriority == 0 && foundLeaderID != "" {
+			derivedPriority := extractNodePriority(foundLeaderID)
+			if derivedPriority > 0 && e.Priority > derivedPriority {
+				log.Printf("[%s] BULLY: discovered leader %s (derived priority %d) but I have higher priority %d — triggering election",
+					e.NodeID, foundLeaderID, derivedPriority, e.Priority)
+				e.AdoptTermIfHigher(foundLeaderTerm)
+				go e.StartElection()
+				return
+			}
 		}
-		e.mu.Unlock()
-		log.Printf("[%s] Discovery: following leader %s at %s (term %d)", e.NodeID, foundLeaderID, foundLeaderAddr, e.CurrentTerm)
-		return
+
+		// Leader has equal or higher priority — follow it
+		if sawLiveLeader || foundLeaderAddr != "" {
+			e.mu.Lock()
+			e.IsLeader = false
+			e.LeaderID = foundLeaderID
+			e.LeaderAddr = foundLeaderAddr
+			if foundLeaderTerm > e.CurrentTerm {
+				e.CurrentTerm = foundLeaderTerm
+				e.persistTerm()
+			}
+			e.mu.Unlock()
+			log.Printf("[%s] Discovery: following leader %s at %s (term %d)", e.NodeID, foundLeaderID, foundLeaderAddr, e.CurrentTerm)
+			return
+		}
 	}
 
 	if foundLeaderAddr == e.Address {

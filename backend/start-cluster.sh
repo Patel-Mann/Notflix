@@ -27,6 +27,8 @@ export RPC_NODES=$RPC_NODES
 
 # Node 1 (priority: 1)
 (
+    # Prevent the parent script's EXIT trap from firing in this subshell.
+    trap - EXIT INT TERM
     export NODE_ID=node-1
     export NODE_ADDR=127.0.0.1:8080
     export PORT=:8080
@@ -39,6 +41,8 @@ sleep 3
 
 # Node 2 (priority: 2)
 (
+    # Prevent the parent script's EXIT trap from firing in this subshell.
+    trap - EXIT INT TERM
     export NODE_ID=node-2
     export NODE_ADDR=127.0.0.1:8081
     export PORT=:8081
@@ -51,6 +55,8 @@ sleep 3
 
 # Node 3 (priority: 3)
 (
+    # Prevent the parent script's EXIT trap from firing in this subshell.
+    trap - EXIT INT TERM
     export NODE_ID=node-3
     export NODE_ADDR=127.0.0.1:8082
     export PORT=:8082
@@ -63,6 +69,8 @@ sleep 3
 
 # Node 4 (priority: 4)
 (
+    # Prevent the parent script's EXIT trap from firing in this subshell.
+    trap - EXIT INT TERM
     export NODE_ID=node-4
     export NODE_ADDR=127.0.0.1:8083
     export PORT=:8083
