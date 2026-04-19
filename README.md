@@ -1,27 +1,21 @@
-# Notflix Backend
+# Notflix: Install & Run Commands
 
-## Run Commands
+## Install
+```
+git clone https://codeberg.org/mannpatel/Notflix.git
+```
 
-### Frontend
+## Frontend
 ```bash
 cd frontend
 npm run dev -- --host
 ```
-### Proxy
+## Proxy
 ```bash
 cd proxy
 go run main.go
 ```
-
-### Backend 
-```bash
-cd backend
-go run main.go
-```
-
-### Backend Cluster
-
-#### Option A: Cluster Script
+## Backend
 ```bash
 cd backend
 
