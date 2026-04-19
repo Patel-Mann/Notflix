@@ -493,6 +493,8 @@ func (e *ElectionService) handleElectionMessage(msg Message) {
 		go e.StartElection()
 	} else {
 		log.Printf("[%s] Ignoring ELECTION from %s (equal or higher priority)", e.NodeID, msg.FromID)
+    // Sender has higher/equal priority - DEFER to them
+    log.Printf("[%s] Deferring to %s (sender priority %d >= %d)", e.NodeID, msg.FromID, msg.Priority, e.Priority)
 	}
 }
 

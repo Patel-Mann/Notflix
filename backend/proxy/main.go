@@ -128,9 +128,37 @@ func (ps *ProxyService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			target = fmt.Sprintf("http://%s%s", ps.backendNodes[0], path)
 		}
 	} else if strings.HasPrefix(path, "/stream/") || strings.HasPrefix(path, "/thumbnail/") {
-		target = fmt.Sprintf("http://%s%s", ps.backendNodes[0], path)
+		ps.leaderLock.RLock()
+		leader := ps.leaderAddr
+		ps.leaderLock.RUnlock()
+
+		if leader != "" {
+			target = fmt.Sprintf("http://%s%s", leader, path)
+		} else {
+			found := false
+			for _, node := range ps.backendNodes {
+				testTarget := fmt.Sprintf("http://%s%s", node, path)
+				if resp, err := ps.client.Head(testTarget); err == nil {
+					resp.Body.Close()
+					target = testTarget
+					found = true
+					break
+				}
+			}
+			if !found {
+				target = fmt.Sprintf("http://%s%s", ps.backendNodes[0], path)
+			}
+		}
 	} else {
-		target = fmt.Sprintf("http://%s%s", ps.backendNodes[0], path)
+		ps.leaderLock.RLock()
+		leader := ps.leaderAddr
+		ps.leaderLock.RUnlock()
+
+		if leader != "" {
+			target = fmt.Sprintf("http://%s%s", leader, path)
+		} else {
+			target = fmt.Sprintf("http://%s%s", ps.backendNodes[0], path)
+		}
 	}
 
 	log.Printf("Proxy: %s %s -> %s", r.Method, path, target)
@@ -189,7 +217,8 @@ func (ps *ProxyService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func main() {
 	nodesStr := os.Getenv("BACKEND_NODES")
 	if nodesStr == "" {
-		nodesStr = "127.0.0.1:8080,127.0.0.1:8081,127.0.0.1:8082,127.0.0.1:8083"
+		//nodesStr = "127.0.0.1:8080,127.0.0.1:8081,127.0.0.1:8082,127.0.0.1:8083"
+		nodesStr = "100.104.234.27:8080,100.125.5.93:8081,100.111.211.33:8082,127.0.0.1:8083"	
 	}
 
 	nodes := parseNodes(nodesStr)
