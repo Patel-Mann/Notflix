@@ -32,7 +32,7 @@ func InitDB() {
 		}
 
 		if attempt == maxAttempts {
-			log.Fatalf("Failed to connect to database after %d attempts: %v", err)
+			log.Fatalf("Failed to connect to database after %d attempts: %v", maxAttempts, err)
 		}
 
 		backoff := initialBackoff * time.Duration(attempt)
