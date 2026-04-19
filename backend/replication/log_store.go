@@ -4,6 +4,7 @@ import (
 	"log"
 
 	"github.com/patel-mann/notflix/backend/db"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -17,6 +18,13 @@ func getLastAppliedLogID() int64 {
 
 func setLastAppliedLogID(id int64) error {
 	return db.DB.Model(&db.ClusterState{}).Where("id = ?", 1).Update("last_applied_log_id", id).Error
+}
+
+func setLastAppliedLogIDWith(dbx *gorm.DB, id int64) error {
+	if dbx == nil {
+		return setLastAppliedLogID(id)
+	}
+	return dbx.Model(&db.ClusterState{}).Where("id = ?", 1).Update("last_applied_log_id", id).Error
 }
 
 func fetchLogEntriesAfter(afterID int64, limit int) ([]db.ReplicationLogEntry, error) {

@@ -20,12 +20,16 @@ func (e *ElectionService) shouldDeferLeadershipClaim() bool {
 
 	maxPeerTerm := myTerm
 
-	for _, addr := range e.ClusterNodes {
-		if addr == myAddr {
+	for idx, rpcAddr := range e.RPCNodes {
+		httpAddr := rpcAddr
+		if idx < len(e.ClusterNodes) {
+			httpAddr = e.ClusterNodes[idx]
+		}
+		if httpAddr == myAddr {
 			continue
 		}
 
-		client, err := notflixrpc.DialRPC(addr)
+		client, err := notflixrpc.DialRPC(rpcAddr)
 		if err != nil {
 			continue
 		}
@@ -42,7 +46,7 @@ func (e *ElectionService) shouldDeferLeadershipClaim() bool {
 		}
 
 		if info.Priority > e.Priority {
-			log.Printf("[%s] Deferring leadership: active peer %s has higher priority (%d > %d)", e.NodeID, addr, info.Priority, e.Priority)
+			log.Printf("[%s] Deferring leadership: active peer %s has higher priority (%d > %d)", e.NodeID, info.NodeID, info.Priority, e.Priority)
 			if info.CurrentTerm > myTerm {
 				e.AdoptTermIfHigher(info.CurrentTerm)
 			}

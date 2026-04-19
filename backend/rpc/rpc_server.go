@@ -31,11 +31,13 @@ func (e *Election) GetClusterInfo(args struct{}, reply *ClusterInfo) error {
 
 type Replication struct{}
 
-func (r *Replication) HandleReplication(args *ReplArgs, reply *Empty) error {
+func (r *Replication) HandleReplication(args *ReplArgs, reply *ReplReply) error {
 	if rs := replGetService(); rs != nil {
-		rs.HandleRPCReplication(args)
+		lastID := rs.HandleRPCReplication(args)
+		*reply = ReplReply{Ack: true, LastAppliedID: lastID}
+	} else {
+		*reply = ReplReply{Ack: false}
 	}
-	*reply = Empty{}
 	return nil
 }
 
@@ -64,7 +66,7 @@ type ElectionServiceRPC interface {
 }
 
 type ReplicationServiceRPC interface {
-	HandleRPCReplication(args *ReplArgs)
+	HandleRPCReplication(args *ReplArgs) int64
 	GetRPCCatchupEntries(afterID int64, limit int) []LogEntry
 	GetRPCStatus() Status
 }

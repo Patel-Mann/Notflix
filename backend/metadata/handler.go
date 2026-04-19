@@ -238,7 +238,7 @@ func UpdateContent(w http.ResponseWriter, r *http.Request) {
 	if len(req.GenreIDs) > 0 {
 		replPayload["genre_ids"] = req.GenreIDs
 	}
-	if err := replication.ReplicateIfLeader(replication.OpUpdate, "content", replPayload); err != nil {
+	if err := replication.ReplicateIfLeaderTx(tx, replication.OpUpdate, "content", replPayload); err != nil {
 		tx.Rollback()
 		if errors.Is(err, replication.ErrReplicationQuorum) {
 			common.RespondWithError(w, http.StatusServiceUnavailable, "Cluster replication failed (quorum)")
@@ -269,7 +269,7 @@ func DeleteContent(w http.ResponseWriter, r *http.Request) {
 		common.RespondWithError(w, http.StatusInternalServerError, "Failed to delete content")
 		return
 	}
-	if err := replication.ReplicateIfLeader(replication.OpDelete, "content", map[string]uint{"id": uint(id)}); err != nil {
+	if err := replication.ReplicateIfLeaderTx(tx, replication.OpDelete, "content", map[string]uint{"id": uint(id)}); err != nil {
 		tx.Rollback()
 		if errors.Is(err, replication.ErrReplicationQuorum) {
 			common.RespondWithError(w, http.StatusServiceUnavailable, "Cluster replication failed (quorum)")
@@ -345,7 +345,7 @@ func UpdateGenre(w http.ResponseWriter, r *http.Request) {
 		common.RespondWithError(w, http.StatusInternalServerError, "Failed to update genre")
 		return
 	}
-	if err := replication.ReplicateIfLeader(replication.OpUpdate, "genres", map[string]interface{}{
+	if err := replication.ReplicateIfLeaderTx(tx, replication.OpUpdate, "genres", map[string]interface{}{
 		"id":      uint(id),
 		"updates": updates,
 	}); err != nil {
@@ -379,7 +379,7 @@ func DeleteGenre(w http.ResponseWriter, r *http.Request) {
 		common.RespondWithError(w, http.StatusInternalServerError, "Failed to delete genre")
 		return
 	}
-	if err := replication.ReplicateIfLeader(replication.OpDelete, "genres", map[string]uint{"id": uint(id)}); err != nil {
+	if err := replication.ReplicateIfLeaderTx(tx, replication.OpDelete, "genres", map[string]uint{"id": uint(id)}); err != nil {
 		tx.Rollback()
 		if errors.Is(err, replication.ErrReplicationQuorum) {
 			common.RespondWithError(w, http.StatusServiceUnavailable, "Cluster replication failed (quorum)")
@@ -433,7 +433,7 @@ func UpdateUser(w http.ResponseWriter, r *http.Request) {
 		common.RespondWithError(w, http.StatusInternalServerError, "Failed to update profile")
 		return
 	}
-	if err := replication.ReplicateIfLeader(replication.OpUpdate, "users", map[string]interface{}{
+	if err := replication.ReplicateIfLeaderTx(tx, replication.OpUpdate, "users", map[string]interface{}{
 		"id":      uint(id),
 		"updates": updates,
 	}); err != nil {
@@ -534,7 +534,7 @@ func UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		common.RespondWithError(w, http.StatusInternalServerError, "Failed to update profile")
 		return
 	}
-	if err := replication.ReplicateIfLeader(replication.OpUpdate, "profiles", map[string]interface{}{
+	if err := replication.ReplicateIfLeaderTx(tx, replication.OpUpdate, "profiles", map[string]interface{}{
 		"id":      uint(id),
 		"updates": updates,
 	}); err != nil {
@@ -568,7 +568,7 @@ func DeleteProfile(w http.ResponseWriter, r *http.Request) {
 		common.RespondWithError(w, http.StatusInternalServerError, "Failed to delete profile")
 		return
 	}
-	if err := replication.ReplicateIfLeader(replication.OpDelete, "profiles", map[string]uint{"id": uint(id)}); err != nil {
+	if err := replication.ReplicateIfLeaderTx(tx, replication.OpDelete, "profiles", map[string]uint{"id": uint(id)}); err != nil {
 		tx.Rollback()
 		if errors.Is(err, replication.ErrReplicationQuorum) {
 			common.RespondWithError(w, http.StatusServiceUnavailable, "Cluster replication failed (quorum)")
@@ -681,7 +681,7 @@ func RemoveFromFavorites(w http.ResponseWriter, r *http.Request) {
 		common.RespondWithError(w, http.StatusInternalServerError, "Failed to remove from favorites")
 		return
 	}
-	if err := replication.ReplicateIfLeader(replication.OpDelete, "favorites", map[string]uint{"id": uint(id)}); err != nil {
+	if err := replication.ReplicateIfLeaderTx(tx, replication.OpDelete, "favorites", map[string]uint{"id": uint(id)}); err != nil {
 		tx.Rollback()
 		if errors.Is(err, replication.ErrReplicationQuorum) {
 			common.RespondWithError(w, http.StatusServiceUnavailable, "Cluster replication failed (quorum)")
@@ -725,7 +725,7 @@ func AddToWatchHistory(w http.ResponseWriter, r *http.Request) {
 			common.RespondWithError(w, http.StatusInternalServerError, "Failed to update watch history")
 			return
 		}
-		if err := replication.ReplicateIfLeader(replication.OpUpdate, "watch_history", map[string]interface{}{
+		if err := replication.ReplicateIfLeaderTx(tx, replication.OpUpdate, "watch_history", map[string]interface{}{
 			"profile_id":       req.ProfileID,
 			"content_id":       req.ContentID,
 			"progress_seconds": req.ProgressSeconds,
@@ -762,7 +762,7 @@ func AddToWatchHistory(w http.ResponseWriter, r *http.Request) {
 		common.RespondWithError(w, http.StatusInternalServerError, "Failed to add to watch history")
 		return
 	}
-	if err := replication.ReplicateIfLeader(replication.OpInsert, "watch_history", history); err != nil {
+	if err := replication.ReplicateIfLeaderTx(tx, replication.OpInsert, "watch_history", history); err != nil {
 		tx.Rollback()
 		if errors.Is(err, replication.ErrReplicationQuorum) {
 			common.RespondWithError(w, http.StatusServiceUnavailable, "Cluster replication failed (quorum)")
@@ -842,7 +842,7 @@ func ClearWatchHistory(w http.ResponseWriter, r *http.Request) {
 		common.RespondWithError(w, http.StatusInternalServerError, "Failed to clear watch history")
 		return
 	}
-	if err := replication.ReplicateIfLeader(replication.OpDelete, "watch_history", map[string]interface{}{
+	if err := replication.ReplicateIfLeaderTx(tx, replication.OpDelete, "watch_history", map[string]interface{}{
 		"profile_id":              uint(pid),
 		"clear_watch_for_profile": true,
 	}); err != nil {
