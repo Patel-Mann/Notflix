@@ -1,4 +1,5 @@
-const API_BASE = 'http://100.104.234.27:8090';
+// const API_BASE = 'http://100.104.234.27:8090';
+const API_BASE = 'http://localhost:8090';
 
 const getAuthHeaders = () => {
   const token = localStorage.getItem('token');

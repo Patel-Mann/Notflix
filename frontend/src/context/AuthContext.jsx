@@ -39,6 +39,11 @@ export const AuthProvider = ({ children }) => {
       if (response.success) {
         localStorage.setItem('token', response.data.token);
         localStorage.setItem('userId', response.data.user.id);
+        const userResponse = await api.getUser(response.data.user.id);
+        if (userResponse.success && userResponse.data) {
+          setUser(userResponse.data);
+          return { ...response.data, user: userResponse.data };
+        }
         setUser(response.data.user);
         return response.data;
       }
@@ -55,6 +60,11 @@ export const AuthProvider = ({ children }) => {
       if (response.success) {
         localStorage.setItem('token', response.data.token);
         localStorage.setItem('userId', response.data.id);
+        const userResponse = await api.getUser(response.data.id);
+        if (userResponse.success && userResponse.data) {
+          setUser(userResponse.data);
+          return userResponse.data;
+        }
         setUser(response.data);
         return response.data;
       }
