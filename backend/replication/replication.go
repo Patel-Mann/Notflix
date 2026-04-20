@@ -256,7 +256,7 @@ func (r *ReplicationService) replicateWithQuorumUsingDB(writeDB *gorm.DB, opType
 				r.lastQuorumAcks = acks
 				r.lastQuorumRequired = quorumNeeded
 				r.mu.Unlock()
-				log.Printf("[%s] [LEADER] ✓ PASSIVE-REPL: quorum MET for log_id=%d (%d/%d) — write committed", r.nodeID, entry.ID, acks, quorumNeeded)
+				log.Printf("[%s] [LEADER] PASSIVE-REPL: quorum MET for log_id=%d (%d/%d) — write committed", r.nodeID, entry.ID, acks, quorumNeeded)
 				return nil
 			}
 		case <-timeout:
@@ -264,7 +264,7 @@ func (r *ReplicationService) replicateWithQuorumUsingDB(writeDB *gorm.DB, opType
 			r.lastQuorumAcks = acks
 			r.lastQuorumRequired = quorumNeeded
 			r.mu.Unlock()
-			log.Printf("[%s] [LEADER] ✗ PASSIVE-REPL: quorum TIMEOUT for log_id=%d (%d/%d) — rolling back", r.nodeID, entry.ID, acks, quorumNeeded)
+			log.Printf("[%s] [LEADER] PASSIVE-REPL: quorum TIMEOUT for log_id=%d (%d/%d) — rolling back", r.nodeID, entry.ID, acks, quorumNeeded)
 			// In txMode, the caller should rollback the transaction, which will also
 			// rollback the replication_log insert and cluster_state update.
 			if !txMode {
@@ -282,11 +282,11 @@ func (r *ReplicationService) replicateWithQuorumUsingDB(writeDB *gorm.DB, opType
 	r.mu.Unlock()
 
 	if acks >= quorumNeeded {
-		log.Printf("[%s] [LEADER] ✓ PASSIVE-REPL: quorum MET for log_id=%d (%d/%d) — write committed", r.nodeID, entry.ID, acks, quorumNeeded)
+		log.Printf("[%s] [LEADER] PASSIVE-REPL: quorum MET for log_id=%d (%d/%d) — write committed", r.nodeID, entry.ID, acks, quorumNeeded)
 		return nil
 	}
 
-	log.Printf("[%s] [LEADER] ✗ PASSIVE-REPL: quorum FAILED for log_id=%d (%d/%d) — rolling back", r.nodeID, entry.ID, acks, quorumNeeded)
+	log.Printf("[%s] [LEADER] PASSIVE-REPL: quorum FAILED for log_id=%d (%d/%d) — rolling back", r.nodeID, entry.ID, acks, quorumNeeded)
 	if !txMode {
 		deleteReplicationLogEntry(entry.ID)
 	}
@@ -339,48 +339,48 @@ func (r *ReplicationService) syncWorker() {
 		r.mu.Unlock()
 	}
 }
-
-func (r *ReplicationService) ReplicateAsync(opType OperationType, table string, data interface{}) {
-	if r.election == nil || !r.election.IsCurrentLeader() {
-		return
-	}
-
-	dataBytes, err := json.Marshal(data)
-	if err != nil {
-		log.Printf("[%s] Failed to marshal replication data: %v", r.nodeID, err)
-		return
-	}
-
-	entry := db.ReplicationLogEntry{
-		OpType:      string(opType),
-		EntityTable: table,
-		Payload:     string(dataBytes),
-	}
-	if err := db.DB.Create(&entry).Error; err != nil {
-		log.Printf("[%s] replication log insert failed: %v", r.nodeID, err)
-		return
-	}
-	if err := setLastAppliedLogID(entry.ID); err != nil {
-		log.Printf("[%s] leader setLastApplied: %v", r.nodeID, err)
-	}
-
-	op := ReplicationOp{
-		ID:        entry.ID,
-		Type:      opType,
-		Table:     table,
-		Data:      string(dataBytes),
-		CreatedAt: time.Now(),
-		Attempts:  0,
-	}
-
-	r.mu.Lock()
-	r.outbox = append(r.outbox, op)
-	r.mu.Unlock()
-
-	log.Printf("[%s] [LEADER] PASSIVE-REPL: queued %s on %s log_id=%d for broadcast", r.nodeID, opType, table, entry.ID)
-	leaderTerm := r.election.GetCurrentTerm()
-	go r.sendToFollowers(opType, table, string(dataBytes), entry.ID, leaderTerm)
-}
+//
+// func (r *ReplicationService) ReplicateAsync(opType OperationType, table string, data interface{}) {
+// 	if r.election == nil || !r.election.IsCurrentLeader() {
+// 		return
+// 	}
+//
+// 	dataBytes, err := json.Marshal(data)
+// 	if err != nil {
+// 		log.Printf("[%s] Failed to marshal replication data: %v", r.nodeID, err)
+// 		return
+// 	}
+//
+// 	entry := db.ReplicationLogEntry{
+// 		OpType:      string(opType),
+// 		EntityTable: table,
+// 		Payload:     string(dataBytes),
+// 	}
+// 	if err := db.DB.Create(&entry).Error; err != nil {
+// 		log.Printf("[%s] replication log insert failed: %v", r.nodeID, err)
+// 		return
+// 	}
+// 	if err := setLastAppliedLogID(entry.ID); err != nil {
+// 		log.Printf("[%s] leader setLastApplied: %v", r.nodeID, err)
+// 	}
+//
+// 	op := ReplicationOp{
+// 		ID:        entry.ID,
+// 		Type:      opType,
+// 		Table:     table,
+// 		Data:      string(dataBytes),
+// 		CreatedAt: time.Now(),
+// 		Attempts:  0,
+// 	}
+//
+// 	r.mu.Lock()
+// 	r.outbox = append(r.outbox, op)
+// 	r.mu.Unlock()
+//
+// 	log.Printf("[%s] [LEADER] PASSIVE-REPL: queued %s on %s log_id=%d for broadcast", r.nodeID, opType, table, entry.ID)
+// 	leaderTerm := r.election.GetCurrentTerm()
+// 	go r.sendToFollowers(opType, table, string(dataBytes), entry.ID, leaderTerm)
+// }
 
 func (r *ReplicationService) sendToFollowers(opType OperationType, table, data string, logID int64, leaderTerm int64) {
 	r.mu.RLock()
@@ -963,27 +963,27 @@ func (r *ReplicationService) GetRPCStatus() notflixrpc.Status {
 	}
 }
 
-func followerQuorumTarget(followerCount int) int {
-	if followerCount == 0 {
-		return 0
-	}
-	q := strings.ToLower(strings.TrimSpace(os.Getenv("REPLICATION_QUORUM")))
-	if q == "majority" {
-		return followerCount/2 + 1
-	}
-	if v := os.Getenv("REPLICATION_MIN_ACKS"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			if n <= 0 {
-				return 0
-			}
-			if n > followerCount {
-				return followerCount
-			}
-			return n
-		}
-	}
-	return 1
-}
+// func followerQuorumTarget(followerCount int) int {
+// 	if followerCount == 0 {
+// 		return 0
+// 	}
+// 	q := strings.ToLower(strings.TrimSpace(os.Getenv("REPLICATION_QUORUM")))
+// 	if q == "majority" {
+// 		return followerCount/2 + 1
+// 	}
+// 	if v := os.Getenv("REPLICATION_MIN_ACKS"); v != "" {
+// 		if n, err := strconv.Atoi(v); err == nil {
+// 			if n <= 0 {
+// 				return 0
+// 			}
+// 			if n > followerCount {
+// 				return followerCount
+// 			}
+// 			return n
+// 		}
+// 	}
+// 	return 1
+// }
 
 func min(a, b int) int {
 	if a < b {

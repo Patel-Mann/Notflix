@@ -102,12 +102,12 @@ func main() {
 
 	api.HandleFunc("/users/{id}", metadata.GetUser).Methods("GET")
 	api.HandleFunc("/users/{id}", metadata.UpdateUser).Methods("PUT")
-	api.HandleFunc("/users/{userId}/profiles", metadata.CreateProfile).Methods("POST")
-	api.HandleFunc("/users/{userId}/profiles", metadata.GetProfiles).Methods("GET")
-	api.HandleFunc("/profiles/{id}", metadata.UpdateProfile).Methods("PUT")
-	api.HandleFunc("/profiles/{id}", metadata.DeleteProfile).Methods("DELETE")
+	// api.HandleFunc("/users/{userId}/profiles", metadata.CreateProfile).Methods("POST")
+	// api.HandleFunc("/users/{userId}/profiles", metadata.GetProfiles).Methods("GET")
+	// api.HandleFunc("/profiles/{id}", metadata.UpdateProfile).Methods("PUT")
+	// api.HandleFunc("/profiles/{id}", metadata.DeleteProfile).Methods("DELETE")
 
-	api.HandleFunc("/media", metadata.GetAllContent).Methods("GET")
+	// api.HandleFunc("/media", metadata.GetAllContent).Methods("GET")
 	api.HandleFunc("/media/{id}", metadata.GetContentByID).Methods("GET")
 	api.HandleFunc("/content", metadata.GetAllContent).Methods("GET")
 	api.HandleFunc("/content", metadata.CreateContent).Methods("POST")
@@ -117,8 +117,8 @@ func main() {
 
 	api.HandleFunc("/genres", metadata.GetAllGenres).Methods("GET")
 	api.HandleFunc("/genres", metadata.CreateGenre).Methods("POST")
-	api.HandleFunc("/genres/{id}", metadata.UpdateGenre).Methods("PUT")
-	api.HandleFunc("/genres/{id}", metadata.DeleteGenre).Methods("DELETE")
+	// api.HandleFunc("/genres/{id}", metadata.UpdateGenre).Methods("PUT")
+	// api.HandleFunc("/genres/{id}", metadata.DeleteGenre).Methods("DELETE")
 
 	api.HandleFunc("/favorites", metadata.AddToFavorites).Methods("POST")
 	api.HandleFunc("/favorites", metadata.GetFavorites).Methods("GET")
