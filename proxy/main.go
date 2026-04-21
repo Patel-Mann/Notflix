@@ -29,7 +29,7 @@ func NewProxyService(nodes []string) *ProxyService {
 	ps := &ProxyService{
 		backendNodes: nodes,
 		client: &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout: 10 * time.Second,
 		},
 	}
 	go ps.leaderDiscoveryLoop()
@@ -215,11 +215,19 @@ func (ps *ProxyService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	nodesStr := os.Getenv("BACKEND_NODES")
-	if nodesStr == "" {
-		//nodesStr = "127.0.0.1:8080,127.0.0.1:8081,127.0.0.1:8082,127.0.0.1:8083"
-		nodesStr = "100.104.234.27:8080,100.125.5.93:8081,100.111.211.33:8082,127.0.0.1:8083"	
+	mode := os.Getenv("MODE")
+
+	var nodesStr string
+	if mode == "REMOTE" {
+		nodesStr = os.Getenv("BACKEND_NODES")
+		if nodesStr == "" {
+			log.Fatal("MODE=REMOTE requires BACKEND_NODES env var")
+		}
+	} else {
+		nodesStr = "127.0.0.1:8080,127.0.0.1:8081,127.0.0.1:8082,127.0.0.1:8083"
 	}
+
+log.Printf("Proxy: Running in %s mode", mode)
 
 	nodes := parseNodes(nodesStr)
 	log.Printf("Proxy: Backend nodes: %v", nodes)
