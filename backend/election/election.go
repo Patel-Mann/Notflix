@@ -504,8 +504,8 @@ func (e *ElectionService) handleElectionMessage(msg Message) {
 		go e.StartElection()
 	} else {
 		log.Printf("[%s] Ignoring ELECTION from %s (equal or higher priority)", e.NodeID, msg.FromID)
-    // Sender has higher/equal priority - DEFER to them
-    log.Printf("[%s] Deferring to %s (sender priority %d >= %d)", e.NodeID, msg.FromID, msg.Priority, e.Priority)
+		// Sender has higher/equal priority - DEFER to them
+		log.Printf("[%s] Deferring to %s (sender priority %d >= %d)", e.NodeID, msg.FromID, msg.Priority, e.Priority)
 	}
 }
 
@@ -520,7 +520,7 @@ func (e *ElectionService) handleCoordinatorMessage(msg Message) {
 		log.Printf("[%s] Ignoring stale COORDINATOR from %s (term %d < local %d)", e.NodeID, msg.FromID, msg.Term, e.CurrentTerm)
 		return
 	}
-	
+
 	if e.Priority > msg.Priority {
 		e.mu.Unlock()
 		log.Printf("[%s] Rejecting COORDINATOR from %s because local priority %d > %d — challenging", e.NodeID, msg.FromID, e.Priority, msg.Priority)
