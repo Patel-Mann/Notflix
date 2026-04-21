@@ -601,15 +601,6 @@ func (e *ElectionService) becomeLeader() {
 	e.IsLeader = true
 	e.LeaderID = e.NodeID
 	e.LeaderAddr = e.Address
-	e.mu.Unlock()
-	e.mu.Lock()
-	if e.IsLeader {
-		e.mu.Unlock()
-		return
-	}
-	e.IsLeader = true
-	e.LeaderID = e.NodeID
-	e.LeaderAddr = e.Address
 
 	// Update own node entry so MonitorLeader doesn't think we're down
 	if _, exists := e.Nodes[e.NodeID]; !exists {

@@ -45,8 +45,8 @@ func (e *ElectionService) shouldDeferLeadershipClaim() bool {
 			maxPeerTerm = info.CurrentTerm
 		}
 
-		if info.Priority > e.Priority {
-			log.Printf("[%s] Deferring leadership: active peer %s has higher priority (%d > %d)", e.NodeID, info.NodeID, info.Priority, e.Priority)
+		if info.IsLeader && info.Priority > e.Priority {
+			log.Printf("[%s] Deferring leadership: active LEADER %s has higher priority (%d > %d)", e.NodeID, info.NodeID, info.Priority, e.Priority)
 			if info.CurrentTerm > myTerm {
 				e.AdoptTermIfHigher(info.CurrentTerm)
 			}
