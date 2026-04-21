@@ -511,6 +511,21 @@ func (e *ElectionService) handleElectionMessage(msg Message) {
 
 func (e *ElectionService) handleAnswerMessage(msg Message) {
 	log.Printf("[%s] Received ANSWER from %s", e.NodeID, msg.FromID)
+
+	e.mu.Lock()
+	if node, exists := e.Nodes[msg.FromID]; exists {
+		node.LastSeen = time.Now()
+		node.Address = msg.FromAddr
+		node.Priority = msg.Priority
+	} else {
+		e.Nodes[msg.FromID] = &Node{
+			ID:       msg.FromID,
+			Address:  msg.FromAddr,
+			Priority: msg.Priority,
+			LastSeen: time.Now(),
+		}
+	}
+	e.mu.Unlock()
 }
 
 func (e *ElectionService) handleCoordinatorMessage(msg Message) {
