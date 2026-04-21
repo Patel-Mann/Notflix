@@ -520,7 +520,7 @@ func (e *ElectionService) handleCoordinatorMessage(msg Message) {
 		log.Printf("[%s] Ignoring stale COORDINATOR from %s (term %d < local %d)", e.NodeID, msg.FromID, msg.Term, e.CurrentTerm)
 		return
 	}
-	
+
 	if e.Priority > msg.Priority {
 		e.mu.Unlock()
 		log.Printf("[%s] Rejecting COORDINATOR from %s because local priority %d > %d — challenging", e.NodeID, msg.FromID, e.Priority, msg.Priority)
@@ -586,6 +586,29 @@ func (e *ElectionService) becomeLeader() {
 	e.IsLeader = true
 	e.LeaderID = e.NodeID
 	e.LeaderAddr = e.Address
+	e.mu.Unlock()
+	e.mu.Lock()
+	if e.IsLeader {
+		e.mu.Unlock()
+		return
+	}
+	e.IsLeader = true
+	e.LeaderID = e.NodeID
+	e.LeaderAddr = e.Address
+
+	// Update own node entry so MonitorLeader doesn't think we're down
+	if _, exists := e.Nodes[e.NodeID]; !exists {
+		e.Nodes[e.NodeID] = &Node{
+			ID:       e.NodeID,
+			Address:  e.Address,
+			Priority: e.Priority,
+			IsLeader: true,
+			LastSeen: time.Now(),
+		}
+	} else {
+		e.Nodes[e.NodeID].IsLeader = true
+		e.Nodes[e.NodeID].LastSeen = time.Now()
+	}
 	e.mu.Unlock()
 
 	e.mu.RLock()
