@@ -2,9 +2,12 @@
 
 cd "$(dirname "$0")"
 
-echo "Starting Notflix cluster with 4 nodes..."
-echo "Using net/rpc for inter-node communication"
-echo "Bully Algorithm: Highest node ID (node-4) becomes leader"
+echo ""
+echo "=========================================="
+echo " Starting Notflix cluster with 4 nodes..."
+echo "    HTTP: 8080-8083 | RPC: 18080-18083"
+echo "    Press Ctrl+C to stop all nodes"
+echo "=========================================="
 echo ""
 
 cleanup() {
@@ -79,14 +82,5 @@ sleep 3
     echo "Starting node-4 on :8083 (RPC on :18083)"
     exec go run .
 ) &
-
-echo ""
-echo "=========================================="
-echo "Cluster running with 4 nodes!"
-echo "HTTP: 8080-8083 | RPC: 18080-18083"
-echo "=========================================="
-echo ""
-echo "Press Ctrl+C to stop all nodes"
-echo ""
 
 wait

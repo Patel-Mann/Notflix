@@ -1,13 +1,24 @@
 package rpc
 
 import (
-	"log"
 	"net"
 	"net/rpc"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/patel-mann/notflix/backend/common"
 )
+
+var logger *common.Logger
+
+func init() {
+	nodeID := os.Getenv("NODE_ID")
+	if nodeID == "" {
+		nodeID = "rpc"
+	}
+	logger = common.NewLogger(nodeID)
+}
 
 type Election struct{}
 
@@ -116,12 +127,12 @@ func StartRPCServer() error {
 		return err
 	}
 
-	log.Printf("RPC server listening on %s", lis.Addr())
+	logger.Rpcf("RPC server listening on %s", lis.Addr())
 	go func() {
 		for {
 			conn, err := lis.Accept()
 			if err != nil {
-				log.Printf("RPC accept error: %v", err)
+				logger.Rpcf("RPC accept error: %v", err)
 				continue
 			}
 			go rpc.ServeConn(conn)

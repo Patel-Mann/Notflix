@@ -12,8 +12,19 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/patel-mann/notflix/backend/common"
 	notflixrpc "github.com/patel-mann/notflix/backend/rpc"
 )
+
+var logger *common.Logger
+
+func init() {
+	nodeID := os.Getenv("NODE_ID")
+	if nodeID == "" {
+		nodeID = "election"
+	}
+	logger = common.NewLogger(nodeID)
+}
 
 type Node struct {
 	ID       string    `json:"id"`
@@ -236,14 +247,14 @@ func (e *ElectionService) StartElection() {
 	term := e.CurrentTerm
 	e.mu.Unlock()
 
-	log.Printf("[%s] Starting Bully election (priority: %d, term: %d)...", e.NodeID, e.Priority, term)
+	logger.Electf("Starting Bully election (priority: %d, term: %d)...", e.Priority, term)
 
 	e.mu.RLock()
 	higherPriorityNodes := e.getHigherPriorityNodesFromKnown()
 	e.mu.RUnlock()
 
 	if len(higherPriorityNodes) == 0 {
-		log.Printf("[%s] No higher priority nodes found, claiming victory", e.NodeID)
+		logger.Electf("No higher priority nodes found, claiming victory")
 		e.becomeLeader()
 		return
 	}
@@ -285,7 +296,7 @@ func (e *ElectionService) waitForAnswers(electionTerm int64) {
 		ct := e.CurrentTerm
 		e.mu.RUnlock()
 		if ct > electionTerm {
-			log.Printf("[%s] Election for term %d superseded (now at %d), aborting", e.NodeID, electionTerm, ct)
+			logger.Electf("Election for term %d superseded (now at %d), aborting", electionTerm, ct)
 			return
 		}
 
@@ -305,11 +316,11 @@ func (e *ElectionService) waitForAnswers(electionTerm int64) {
 			e.mu.RUnlock()
 
 			if hasHigher {
-				log.Printf("[%s] Waiting for coordinator message...", e.NodeID)
+				logger.Electf("Waiting for coordinator message...")
 				return
 			}
 
-			log.Printf("[%s] No response from higher nodes, claiming victory", e.NodeID)
+			logger.Electf("No response from higher nodes, claiming victory")
 			e.becomeLeader()
 			return
 		case <-time.After(1 * time.Second):
@@ -324,7 +335,7 @@ func (e *ElectionService) waitForAnswers(electionTerm int64) {
 			e.mu.RUnlock()
 
 			if !stillHasHigher {
-				log.Printf("[%s] All higher nodes down, claiming victory", e.NodeID)
+				logger.Electf("All higher nodes down, claiming victory")
 				e.becomeLeader()
 				return
 			}
@@ -352,7 +363,7 @@ func (e *ElectionService) sendMessage(addr string, msg Message) {
 	var reply notflixrpc.Empty
 	err = client.Call("Election.HandleMessage", rpcMsg, &reply)
 	if err != nil {
-		log.Printf("[%s] RPC call to %s failed: %v", e.NodeID, addr, err)
+		logger.Electf("RPC call to %s failed: %v", addr, err)
 	}
 }
 
@@ -449,7 +460,7 @@ func (e *ElectionService) HandleMessage(w http.ResponseWriter, r *http.Request) 
 // always adopted the sender's term first, which caused AdoptTermIfHigher to
 // step down a freshly elected leader in a race window during startup.
 func (e *ElectionService) handleElectionMessage(msg Message) {
-	log.Printf("[%s] Received ELECTION from %s (priority: %d)", e.NodeID, msg.FromID, msg.Priority)
+	logger.Electf("Received ELECTION from %s (priority: %d)", msg.FromID, msg.Priority)
 
 	e.mu.RLock()
 	isLeader := e.IsLeader
@@ -461,8 +472,8 @@ func (e *ElectionService) handleElectionMessage(msg Message) {
 	// adopting their term. Adopting their term would trigger AdoptTermIfHigher
 	// to step us down (wasLeader=true path), destabilising the cluster.
 	if isLeader && myPriority > msg.Priority {
-		log.Printf("[%s] Suppressing ELECTION from lower-priority %s (%d > %d) — I am stable leader",
-			e.NodeID, msg.FromID, myPriority, msg.Priority)
+logger.Electf("Suppressing ELECTION from lower-priority %s (%d > %d) — I am stable leader",
+		msg.FromID, myPriority, msg.Priority)
 		go e.sendMessage(msg.FromAddr, Message{
 			Type:      "ANSWER",
 			FromID:    e.NodeID,
@@ -478,7 +489,7 @@ func (e *ElectionService) handleElectionMessage(msg Message) {
 	if msg.Priority > myPriority {
 		e.mu.Lock()
 		if e.IsLeader {
-			log.Printf("[%s] Stepped down: received ELECTION from higher-priority node %s", e.NodeID, msg.FromID)
+			logger.Electf("Stepped down: received ELECTION from higher-priority node %s", msg.FromID)
 			e.IsLeader = false
 			e.LeaderID = ""
 			e.LeaderAddr = ""
@@ -489,7 +500,7 @@ func (e *ElectionService) handleElectionMessage(msg Message) {
 	e.AdoptTermIfHigher(msg.Term)
 
 	if e.Priority > msg.Priority {
-		log.Printf("[%s] Sending ANSWER to %s (I have higher priority %d > %d)", e.NodeID, msg.FromID, e.Priority, msg.Priority)
+		logger.Electf("Sending ANSWER to %s (I have higher priority %d > %d)", msg.FromID, e.Priority, msg.Priority)
 		e.mu.RLock()
 		t := e.CurrentTerm
 		e.mu.RUnlock()
@@ -503,14 +514,14 @@ func (e *ElectionService) handleElectionMessage(msg Message) {
 		})
 		go e.StartElection()
 	} else {
-		log.Printf("[%s] Ignoring ELECTION from %s (equal or higher priority)", e.NodeID, msg.FromID)
+		logger.Electf("Ignoring ELECTION from %s (equal or higher priority)", msg.FromID)
 		// Sender has higher/equal priority - DEFER to them
-		log.Printf("[%s] Deferring to %s (sender priority %d >= %d)", e.NodeID, msg.FromID, msg.Priority, e.Priority)
+		logger.Electf("Deferring to %s (sender priority %d >= %d)", msg.FromID, msg.Priority, e.Priority)
 	}
 }
 
 func (e *ElectionService) handleAnswerMessage(msg Message) {
-	log.Printf("[%s] Received ANSWER from %s", e.NodeID, msg.FromID)
+	logger.Electf("Received ANSWER from %s", msg.FromID)
 
 	e.mu.Lock()
 	if node, exists := e.Nodes[msg.FromID]; exists {
@@ -532,13 +543,13 @@ func (e *ElectionService) handleCoordinatorMessage(msg Message) {
 	e.mu.Lock()
 	if msg.Term < e.CurrentTerm {
 		e.mu.Unlock()
-		log.Printf("[%s] Ignoring stale COORDINATOR from %s (term %d < local %d)", e.NodeID, msg.FromID, msg.Term, e.CurrentTerm)
+		logger.Electf("Ignoring stale COORDINATOR from %s (term %d < local %d)", msg.FromID, msg.Term, e.CurrentTerm)
 		return
 	}
 
 	if e.Priority > msg.Priority {
 		e.mu.Unlock()
-		log.Printf("[%s] Rejecting COORDINATOR from %s because local priority %d > %d — challenging", e.NodeID, msg.FromID, e.Priority, msg.Priority)
+		logger.Electf("Rejecting COORDINATOR from %s because local priority %d > %d — challenging", msg.FromID, e.Priority, msg.Priority)
 		go e.StartElection()
 		return
 	}
@@ -549,7 +560,7 @@ func (e *ElectionService) handleCoordinatorMessage(msg Message) {
 	e.LeaderAddr = msg.FromAddr
 	e.mu.Unlock()
 
-	log.Printf("[%s] Accepting %s at %s as LEADER (term %d)", e.NodeID, msg.FromID, msg.FromAddr, msg.Term)
+	logger.Electf("Accepting %s at %s as LEADER (term %d)", msg.FromID, msg.FromAddr, msg.Term)
 }
 
 func (e *ElectionService) handleHeartbeatMessage(msg Message) {
@@ -560,7 +571,7 @@ func (e *ElectionService) handleHeartbeatMessage(msg Message) {
 	}
 	if e.Priority > msg.Priority {
 		e.mu.Unlock()
-		log.Printf("[%s] Rejecting HEARTBEAT from %s because local priority %d > %d — challenging", e.NodeID, msg.FromID, e.Priority, msg.Priority)
+		logger.Electf("Rejecting HEARTBEAT from %s because local priority %d > %d — challenging", msg.FromID, e.Priority, msg.Priority)
 		go e.StartElection()
 		return
 	}
@@ -620,7 +631,7 @@ func (e *ElectionService) becomeLeader() {
 	e.mu.RLock()
 	t := e.CurrentTerm
 	e.mu.RUnlock()
-	log.Printf("[%s] I am now the LEADER! (priority: %d, term: %d)", e.NodeID, e.Priority, t)
+	logger.Electf("I am now the LEADER! (priority: %d, term: %d)", e.Priority, t)
 
 	e.BroadcastCoordinator()
 	go e.StartHeartbeat()
@@ -696,20 +707,20 @@ func (e *ElectionService) MonitorLeader() {
 
 		if leaderID == "" {
 			if !isLeader && time.Since(e.startedAt) > 8*time.Second {
-				log.Printf("[%s] No leader after startup, starting election", e.NodeID)
+				logger.Electf("No leader after startup, starting election")
 				e.StartElection()
 			}
 			continue
 		}
 
 		if leaderNode == nil {
-			log.Printf("[%s] No info about leader %s, starting election", e.NodeID, leaderID)
+			logger.Electf("No info about leader %s, starting election", leaderID)
 			e.StartElection()
 			continue
 		}
 
 		if time.Since(leaderNode.LastSeen) > 6*time.Second {
-			log.Printf("[%s] Leader %s seems down (no heartbeat for 6s), starting election", e.NodeID, leaderID)
+			logger.Electf("Leader %s seems down (no heartbeat for 6s), starting election", leaderID)
 			e.StartElection()
 		}
 	}

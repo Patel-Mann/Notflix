@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/joho/godotenv"
 	"github.com/patel-mann/notflix/backend/auth"
+	"github.com/patel-mann/notflix/backend/common"
 	"github.com/patel-mann/notflix/backend/db"
 	"github.com/patel-mann/notflix/backend/election"
 	"github.com/patel-mann/notflix/backend/metadata"
@@ -21,6 +22,16 @@ import (
 	"github.com/patel-mann/notflix/backend/rpc"
 	"github.com/patel-mann/notflix/backend/streaming"
 )
+
+var logger *common.Logger
+
+func init() {
+	nodeID := os.Getenv("NODE_ID")
+	if nodeID == "" {
+		nodeID = "main"
+	}
+	logger = common.NewLogger(nodeID)
+}
 
 func getEnv(key, defaultValue string) string {
 	if value := os.Getenv(key); value != "" {
@@ -41,13 +52,13 @@ func main() {
 		var err error
 		electionService, err = election.NewElectionService()
 		if err != nil {
-			log.Printf("Warning: Failed to initialize election service: %v (running without replication)", err)
+			logger.Warnf("Failed to initialize election service: %v (running without replication)", err)
 		} else {
-			log.Println("Leader election enabled (Bully Algorithm)")
+			logger.Infof("Leader election enabled (Bully Algorithm)")
 
 			replicationService, err := replication.NewReplicationService(electionService)
 			if err != nil {
-				log.Printf("Warning: Failed to initialize replication service: %v", err)
+				logger.Warnf("Failed to initialize replication service: %v", err)
 			} else {
 				election.PreLeadershipHook = func() {
 					replicationService.SyncReplicationBeforeLeadership()
@@ -71,7 +82,7 @@ func main() {
 	}
 
 	if err := rpc.StartRPCServer(); err != nil {
-		log.Printf("Warning: Failed to start RPC server: %v", err)
+		logger.Warnf("Failed to start RPC server: %v", err)
 	}
 
 	router := mux.NewRouter()
@@ -131,14 +142,14 @@ func main() {
 	if !strings.HasPrefix(port, ":") {
 		port = ":" + port
 	}
-	log.Printf("Server running on http://localhost%s", port)
+	logger.Infof("Server running on http://localhost%s", port)
 
 	if electionEnabled {
 		go func() {
 			sigCh := make(chan os.Signal, 1)
 			signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 			<-sigCh
-			log.Println("Shutting down...")
+			logger.Infof("Shutting down...")
 		}()
 	}
 
@@ -151,7 +162,7 @@ func createLeaderMiddleware(electionService *election.ElectionService) func(http
 			if !electionService.IsCurrentLeader() && r.Method != "GET" {
 				_, leaderAddr := electionService.GetLeader()
 				if leaderAddr != "" {
-					log.Printf("Redirecting write request %s %s to leader %s", r.Method, r.URL.Path, leaderAddr)
+					logger.Infof("Redirecting write request %s %s to leader %s", r.Method, r.URL.Path, leaderAddr)
 					http.Redirect(w, r, "http://"+leaderAddr+r.URL.Path, http.StatusTemporaryRedirect)
 					return
 				}

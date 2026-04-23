@@ -1,14 +1,24 @@
 package db
 
 import (
-	"log"
 	"os"
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"github.com/patel-mann/notflix/backend/common"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+var log *common.Logger
+
+func init() {
+	nodeID := os.Getenv("NODE_ID")
+	if nodeID == "" {
+		nodeID = "db"
+	}
+	log = common.NewLogger(nodeID)
+}
 
 var DB *gorm.DB
 
@@ -32,7 +42,7 @@ func InitDB() {
 		}
 
 		if attempt == maxAttempts {
-			log.Fatalf("Failed to connect to database after %d attempts: %v", maxAttempts, err)
+			log.Errorf("Failed to connect to database after %d attempts: %v", maxAttempts, err)
 		}
 
 		backoff := initialBackoff * time.Duration(attempt)
@@ -40,20 +50,20 @@ func InitDB() {
 			backoff = maxBackoff
 		}
 
-		log.Printf("Database connection attempt %d/%d failed: %v. Retrying in %v...",
+		log.Infof("Database connection attempt %d/%d failed: %v. Retrying in %v...",
 			attempt, maxAttempts, err, backoff)
 		time.Sleep(backoff)
 	}
 
 	sqlDB, err := DB.DB()
 	if err != nil {
-		log.Fatalf("Failed to get database instance: %v", err)
+		log.Errorf("Failed to get database instance: %v", err)
 	}
 
 	sqlDB.SetMaxIdleConns(10)
 	sqlDB.SetMaxOpenConns(100)
 
-	log.Printf("Database connected successfully: %s", dbPath)
+	log.Infof("Database connected successfully: %s", dbPath)
 
 	DB.AutoMigrate(&User{}, &Profile{}, &Genre{}, &Content{}, &ContentGenre{}, &WatchHistory{}, &Favorite{}, &ReplicationLogEntry{}, &ClusterState{})
 
@@ -64,7 +74,7 @@ func InitDB() {
 func initClusterState() {
 	var cs ClusterState
 	if err := DB.Where("id = ?", 1).FirstOrCreate(&cs, ClusterState{ID: 1}).Error; err != nil {
-		log.Printf("cluster_state init: %v", err)
+		log.Infof("cluster_state init: %v", err)
 	}
 }
 
@@ -194,7 +204,7 @@ func seedData() {
 		DB.Create(&ContentGenre{ContentID: movie.ID, GenreID: 9})
 	}
 
-	log.Println("Database seeded with initial data")
+	log.Infof("Database seeded with initial data")
 }
 
 func intPtr(i int) *int {

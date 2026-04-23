@@ -2,7 +2,6 @@ package election
 
 import (
 	"context"
-	"log"
 	"strings"
 	"time"
 
@@ -11,7 +10,7 @@ import (
 
 func (e *ElectionService) DiscoverCluster(ctx context.Context) {
 	if len(e.ClusterNodes) <= 1 {
-		log.Printf("[%s] Single-node or empty cluster, starting election", e.NodeID)
+		logger.Electf("Single-node or empty cluster, starting election")
 		go e.StartElection()
 		return
 	}
@@ -112,8 +111,8 @@ func (e *ElectionService) DiscoverCluster(ctx context.Context) {
 	if foundLeaderAddr != "" && !strings.EqualFold(foundLeaderAddr, e.Address) {
 		// If we know the leader's priority and we outrank it — challenge (Bully rule)
 		if foundLeaderPriority > 0 && e.Priority > foundLeaderPriority {
-			log.Printf("[%s] BULLY: discovered leader %s (priority %d) but I have higher priority %d — triggering election",
-				e.NodeID, foundLeaderID, foundLeaderPriority, e.Priority)
+			logger.Electf("BULLY: discovered leader %s (priority %d) but I have higher priority %d — triggering election",
+				foundLeaderID, foundLeaderPriority, e.Priority)
 			e.AdoptTermIfHigher(foundLeaderTerm)
 			go e.StartElection()
 			return
@@ -124,8 +123,8 @@ func (e *ElectionService) DiscoverCluster(ctx context.Context) {
 		if foundLeaderPriority == 0 && foundLeaderID != "" {
 			derivedPriority := extractNodePriority(foundLeaderID)
 			if derivedPriority > 0 && e.Priority > derivedPriority {
-				log.Printf("[%s] BULLY: discovered leader %s (derived priority %d) but I have higher priority %d — triggering election",
-					e.NodeID, foundLeaderID, derivedPriority, e.Priority)
+				logger.Electf("BULLY: discovered leader %s (derived priority %d) but I have higher priority %d — triggering election",
+					foundLeaderID, derivedPriority, e.Priority)
 				e.AdoptTermIfHigher(foundLeaderTerm)
 				go e.StartElection()
 				return
@@ -143,7 +142,7 @@ func (e *ElectionService) DiscoverCluster(ctx context.Context) {
 				e.persistTerm()
 			}
 			e.mu.Unlock()
-			log.Printf("[%s] Discovery: following leader %s at %s (term %d)", e.NodeID, foundLeaderID, foundLeaderAddr, e.CurrentTerm)
+			logger.Electf("Discovery: following leader %s at %s (term %d)", foundLeaderID, foundLeaderAddr, e.CurrentTerm)
 			return
 		}
 	}
@@ -154,10 +153,10 @@ func (e *ElectionService) DiscoverCluster(ctx context.Context) {
 		e.LeaderID = ""
 		e.LeaderAddr = ""
 		e.mu.Unlock()
-		log.Printf("[%s] Discovery: peers still list this node as leader; rejoining as follower until new coordinator", e.NodeID)
+		logger.Electf("Discovery: peers still list this node as leader; rejoining as follower until new coordinator")
 		return
 	}
 
-	log.Printf("[%s] Discovery: no live leader found, starting election", e.NodeID)
+	logger.Electf("Discovery: no live leader found, starting election")
 	go e.StartElection()
 }

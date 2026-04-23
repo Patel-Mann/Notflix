@@ -3,16 +3,26 @@ package replication
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/patel-mann/notflix/backend/common"
 	"github.com/patel-mann/notflix/backend/db"
 	notflixrpc "github.com/patel-mann/notflix/backend/rpc"
 	"gorm.io/gorm"
 )
+
+var logger *common.Logger
+
+func init() {
+	nodeID := os.Getenv("NODE_ID")
+	if nodeID == "" {
+		nodeID = "replication"
+	}
+	logger = common.NewLogger(nodeID)
+}
 
 type OperationType string
 
@@ -159,7 +169,7 @@ func (r *ReplicationService) replicateWithQuorumUsingDB(writeDB *gorm.DB, opType
 
 	dataBytes, err := json.Marshal(data)
 	if err != nil {
-		log.Printf("[%s] Failed to marshal replication data: %v", r.nodeID, err)
+		logger.Replf("Failed to marshal replication data: %v", err)
 		return err
 	}
 
@@ -173,11 +183,11 @@ func (r *ReplicationService) replicateWithQuorumUsingDB(writeDB *gorm.DB, opType
 		writeDB = db.DB
 	}
 	if err := writeDB.Create(&entry).Error; err != nil {
-		log.Printf("[%s] quorum: replication log insert failed: %v", r.nodeID, err)
+		logger.Replf("quorum: replication log insert failed: %v", err)
 		return err
 	}
 	if err := setLastAppliedLogIDWith(writeDB, entry.ID); err != nil {
-		log.Printf("[%s] quorum: setLastApplied failed: %v", r.nodeID, err)
+		logger.Replf("quorum: setLastApplied failed: %v", err)
 	}
 
 	leaderTerm := r.election.GetCurrentTerm()
@@ -192,8 +202,8 @@ func (r *ReplicationService) replicateWithQuorumUsingDB(writeDB *gorm.DB, opType
 	quorumNeeded := clusterSize/2 + 1     // majority
 	acks := 1                             // leader already wrote — counts as 1 ACK
 
-	log.Printf("[%s] [LEADER] PASSIVE-REPL: wrote log_id=%d %s on %s — broadcasting to followers (cluster=%d, quorum=%d)",
-		r.nodeID, entry.ID, opType, table, clusterSize, quorumNeeded)
+	logger.Replf("[LEADER] PASSIVE-REPL: wrote log_id=%d %s on %s — broadcasting to followers (cluster=%d, quorum=%d)",
+		entry.ID, opType, table, clusterSize, quorumNeeded)
 
 	if len(followerAddrs) == 0 || acks >= quorumNeeded {
 		// Single-node cluster: quorum trivially met
@@ -233,9 +243,9 @@ func (r *ReplicationService) replicateWithQuorumUsingDB(writeDB *gorm.DB, opType
 			received++
 			if res.ok {
 				acks++
-				log.Printf("[%s] [LEADER] PASSIVE-REPL: ACK from follower %s (acks=%d/%d)", r.nodeID, res.addr, acks, quorumNeeded)
+				logger.Replf("[LEADER] PASSIVE-REPL: ACK from follower %s (acks=%d/%d)", res.addr, acks, quorumNeeded)
 			} else {
-				log.Printf("[%s] [LEADER] PASSIVE-REPL: NACK from follower %s (acks=%d/%d)", r.nodeID, res.addr, acks, quorumNeeded)
+				logger.Replf("[LEADER] PASSIVE-REPL: NACK from follower %s (acks=%d/%d)", res.addr, acks, quorumNeeded)
 			}
 			if acks >= quorumNeeded {
 				// Quorum met — drain remaining in background
@@ -249,7 +259,7 @@ func (r *ReplicationService) replicateWithQuorumUsingDB(writeDB *gorm.DB, opType
 				r.lastQuorumAcks = acks
 				r.lastQuorumRequired = quorumNeeded
 				r.mu.Unlock()
-				log.Printf("[%s] [LEADER] PASSIVE-REPL: quorum MET for log_id=%d (%d/%d) — write committed", r.nodeID, entry.ID, acks, quorumNeeded)
+				logger.Replf("[LEADER] PASSIVE-REPL: quorum MET for log_id=%d (%d/%d) — write committed", entry.ID, acks, quorumNeeded)
 				return nil
 			}
 		case <-timeout:
@@ -257,7 +267,7 @@ func (r *ReplicationService) replicateWithQuorumUsingDB(writeDB *gorm.DB, opType
 			r.lastQuorumAcks = acks
 			r.lastQuorumRequired = quorumNeeded
 			r.mu.Unlock()
-			log.Printf("[%s] [LEADER] PASSIVE-REPL: quorum TIMEOUT for log_id=%d (%d/%d) — rolling back", r.nodeID, entry.ID, acks, quorumNeeded)
+			logger.Replf("[LEADER] PASSIVE-REPL: quorum TIMEOUT for log_id=%d (%d/%d) — rolling back", entry.ID, acks, quorumNeeded)
 			// In txMode, the caller should rollback the transaction, which will also
 			// rollback the replication_log insert and cluster_state update.
 			if !txMode {
@@ -275,11 +285,11 @@ func (r *ReplicationService) replicateWithQuorumUsingDB(writeDB *gorm.DB, opType
 	r.mu.Unlock()
 
 	if acks >= quorumNeeded {
-		log.Printf("[%s] [LEADER] PASSIVE-REPL: quorum MET for log_id=%d (%d/%d) — write committed", r.nodeID, entry.ID, acks, quorumNeeded)
+		logger.Replf("[LEADER] PASSIVE-REPL: quorum MET for log_id=%d (%d/%d) — write committed", entry.ID, acks, quorumNeeded)
 		return nil
 	}
 
-	log.Printf("[%s] [LEADER] PASSIVE-REPL: quorum FAILED for log_id=%d (%d/%d) — rolling back", r.nodeID, entry.ID, acks, quorumNeeded)
+	logger.Replf("[LEADER] PASSIVE-REPL: quorum FAILED for log_id=%d (%d/%d) — rolling back", entry.ID, acks, quorumNeeded)
 	if !txMode {
 		deleteReplicationLogEntry(entry.ID)
 	}
@@ -312,18 +322,18 @@ func (r *ReplicationService) syncWorker() {
 			Payload:     op.Data,
 		}
 		if err := db.DB.Create(&entry).Error; err != nil {
-			log.Printf("[%s] sync: replication log insert failed: %v (retrying...)", r.nodeID, err)
+			logger.Replf("sync: replication log insert failed: %v (retrying...)", err)
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
 
 		if err := setLastAppliedLogID(entry.ID); err != nil {
-			log.Printf("[%s] sync: setLastApplied failed: %v", r.nodeID, err)
+			logger.Replf("sync: setLastApplied failed: %v", err)
 		}
 
 		go r.sendToFollowers(op.Type, op.Table, op.Data, entry.ID, leaderTerm)
 
-		log.Printf("[%s] [LEADER] PASSIVE-REPL: synced %s on %s log_id=%d — sent to followers", r.nodeID, op.Type, op.Table, entry.ID)
+		logger.Replf("[LEADER] PASSIVE-REPL: synced %s on %s log_id=%d — sent to followers", op.Type, op.Table, entry.ID)
 
 		r.mu.Lock()
 		if len(r.outbox) > 0 {
@@ -471,7 +481,7 @@ func (r *ReplicationService) pullCatchupFromPeer(peerAddr string) int {
 	rpcAddr := r.httpToRPCAddr(peerAddr)
 	client, err := notflixrpc.DialRPC(rpcAddr)
 	if err != nil {
-		log.Printf("[%s] RPC dial failed to %s: %v", r.nodeID, peerAddr, err)
+		logger.Rpcf("RPC dial failed to %s: %v", peerAddr, err)
 		return 0
 	}
 	defer client.Close()
@@ -480,7 +490,7 @@ func (r *ReplicationService) pullCatchupFromPeer(peerAddr string) int {
 	var entries []notflixrpc.LogEntry
 	err = client.Call("Replication.GetCatchupEntries", notflixrpc.CatchupArgs{AfterID: last, Limit: 500}, &entries)
 	if err != nil {
-		log.Printf("[%s] catchup RPC failed from %s: %v", r.nodeID, peerAddr, err)
+		logger.Catchupf("catchup RPC failed from %s: %v", peerAddr, err)
 		return 0
 	}
 
@@ -491,38 +501,38 @@ func (r *ReplicationService) pullCatchupFromPeer(peerAddr string) int {
 			continue
 		}
 		if ent.ID > last+1 {
-			log.Printf("[%s] catchup: gap at %d (have %d) from %s", r.nodeID, ent.ID, last, peerAddr)
+			logger.Catchupf("catchup: gap at %d (have %d) from %s", ent.ID, last, peerAddr)
 			return applied
 		}
 		opType := OperationType(ent.OpType)
 		if err := ApplyLogEntry(opType, ent.TableName, ent.Payload); err != nil {
-			log.Printf("[%s] catchup apply id=%d: %v", r.nodeID, ent.ID, err)
+			logger.Catchupf("catchup apply id=%d: %v", ent.ID, err)
 			return applied
 		}
 		mirrorReplicationLog(ent.ID, ent.OpType, ent.TableName, ent.Payload)
 		if err := setLastAppliedLogID(ent.ID); err != nil {
-			log.Printf("[%s] catchup set last: %v", r.nodeID, err)
+			logger.Catchupf("catchup set last: %v", err)
 			return applied
 		}
 		applied++
 	}
 	if applied > 0 {
-		log.Printf("[%s] [CATCH-UP] Synchronized %d replication log entries from peer %s (local log now at %d)", r.nodeID, applied, peerAddr, getLastAppliedLogID())
+		logger.Catchupf("[CATCH-UP] Synchronized %d replication log entries from peer %s (local log now at %d)", applied, peerAddr, getLastAppliedLogID())
 	}
 	return applied
 }
 
 func (r *ReplicationService) SyncReplicationBeforeLeadership() {
-	log.Printf("[%s] [CATCH-UP] Starting pre-leadership sync — ensuring this node has the latest replication log before becoming leader", r.nodeID)
+	logger.Catchupf("[CATCH-UP] Starting pre-leadership sync — ensuring this node has the latest replication log before becoming leader")
 	deadline := time.Now().Add(25 * time.Second)
 	for time.Now().Before(deadline) {
 		self := getLastAppliedLogID()
 		bestAddr, maxLog := r.findPeerWithMaxLog()
 		if bestAddr == "" || maxLog <= self {
-			log.Printf("[%s] [CATCH-UP] Pre-leadership sync complete — local log at %d, fully caught up", r.nodeID, self)
+			logger.Catchupf("[CATCH-UP] Pre-leadership sync complete — local log at %d, fully caught up", self)
 			return
 		}
-		log.Printf("[%s] [CATCH-UP] Pre-leadership sync: local_log=%d, best_peer=%s (peer_log=%d) — pulling entries", r.nodeID, self, bestAddr, maxLog)
+		logger.Catchupf("[CATCH-UP] Pre-leadership sync: local_log=%d, best_peer=%s (peer_log=%d) — pulling entries", self, bestAddr, maxLog)
 		before := self
 		r.pullCatchupFromPeer(bestAddr)
 		if getLastAppliedLogID() == before {
@@ -582,7 +592,7 @@ func (r *ReplicationService) StartReplicationHeartbeat() {
 }
 
 func (r *ReplicationService) StartCatchupWorker() {
-	log.Printf("[%s] [CATCH-UP] Catch-up worker started — will periodically sync replication log from leader/peers", r.nodeID)
+	logger.Catchupf("[CATCH-UP] Catch-up worker started — will periodically sync replication log from leader/peers")
 	ticker := time.NewTicker(4 * time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
@@ -743,16 +753,16 @@ func (r *ReplicationService) HandleRPCReplication(args *notflixrpc.ReplArgs) int
 	}
 
 	if err := ApplyLogEntry(msg.Operation, msg.Table, msg.Data); err != nil {
-		log.Printf("[%s] Apply log_id=%d failed: %v", r.nodeID, msg.LogID, err)
+		logger.Replf("Apply log_id=%d failed: %v", msg.LogID, err)
 		return getLastAppliedLogID()
 	}
 
 	mirrorReplicationLog(msg.LogID, string(msg.Operation), msg.Table, msg.Data)
 	if err := setLastAppliedLogID(msg.LogID); err != nil {
-		log.Printf("[%s] set last applied: %v", r.nodeID, err)
+		logger.Replf("set last applied: %v", err)
 	}
 
-	log.Printf("[%s] [FOLLOWER] PASSIVE-REPL: applied log_id=%d %s on %s (received from leader's replication log via RPC)", r.nodeID, msg.LogID, msg.Operation, msg.Table)
+	logger.Replf("[FOLLOWER] PASSIVE-REPL: applied log_id=%d %s on %s (received from leader's replication log via RPC)", msg.LogID, msg.Operation, msg.Table)
 	return getLastAppliedLogID()
 }
 

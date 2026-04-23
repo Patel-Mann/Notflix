@@ -1,8 +1,6 @@
 package replication
 
 import (
-	"log"
-
 	"github.com/patel-mann/notflix/backend/db"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -45,7 +43,7 @@ func mirrorReplicationLog(id int64, opType string, table string, payload string)
 		Payload:     payload,
 	}
 	if err := db.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&entry).Error; err != nil {
-		log.Printf("mirror replication_log id=%d: %v", id, err)
+		logger.Errorf("mirror replication_log id=%d: %v", id, err)
 	}
 }
 
