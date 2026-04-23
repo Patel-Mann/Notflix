@@ -79,17 +79,7 @@ func main() {
 	router.HandleFunc("/thumbnail/{path:.*}", streaming.ServeThumbnailImage)
 	router.HandleFunc("/stream/{id}", streaming.StreamVideo)
 
-	if electionService != nil {
-		router.HandleFunc("/election/recv", electionService.HandleMessage).Methods("POST")
-		router.HandleFunc("/cluster/info", election.GetClusterInfo)
-	}
-
-	replicationService := replication.GetReplicationService()
-	if replicationService != nil {
-		router.HandleFunc("/replication/recv", replicationService.HandleReplication).Methods("POST")
-		router.HandleFunc("/replication/catchup", replication.HandleCatchup).Methods("GET")
-		router.HandleFunc("/replication/status", replication.GetReplicationStatus)
-	}
+	router.HandleFunc("/cluster/info", election.GetClusterInfo)
 
 	api := router.PathPrefix("/api").Subrouter()
 

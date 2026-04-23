@@ -384,7 +384,7 @@ func (e *ElectionService) HandleRPCMessage(msg *notflixrpc.Message) {
 		e.handleCoordinatorMessage(m)
 	case "HEARTBEAT":
 		e.handleHeartbeatMessage(m)
-	}
+}
 }
 
 func (e *ElectionService) GetRPCClusterInfo() notflixrpc.ClusterInfo {

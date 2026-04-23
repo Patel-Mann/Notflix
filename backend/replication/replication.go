@@ -3,11 +3,8 @@ package replication
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
-	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -63,7 +60,6 @@ type ReplicationService struct {
 	followerAddrs      []string
 	outbox             []ReplicationOp
 	circuitBreaker     *CircuitBreaker
-	httpClient         *http.Client
 	replicating        bool
 	lastHeartbeat      time.Time
 	election           electionInfo
@@ -110,9 +106,6 @@ func NewReplicationService(electionService electionInfo) (*ReplicationService, e
 			followerAddrs:  followerAddrs,
 			outbox:         []ReplicationOp{},
 			circuitBreaker: NewCircuitBreaker(15*time.Second, 3),
-			httpClient: &http.Client{
-				Timeout: 15 * time.Second,
-			},
 			election: electionService,
 		}
 
@@ -427,152 +420,6 @@ func (r *ReplicationService) sendReplication(addr string, body []byte) error {
 	return r.sendReplicationRPC(addr, &msg)
 }
 
-func (r *ReplicationService) HandleReplication(w http.ResponseWriter, req *http.Request) {
-	if req.Method != "POST" {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	body, err := io.ReadAll(req.Body)
-	if err != nil {
-		http.Error(w, "Failed to read body", http.StatusBadRequest)
-		return
-	}
-	defer req.Body.Close()
-
-	var msg ReplicationMessage
-	if err := json.Unmarshal(body, &msg); err != nil {
-		http.Error(w, "Invalid message", http.StatusBadRequest)
-		return
-	}
-
-	switch msg.Type {
-	case "REPLICATE":
-		if r.election != nil && r.election.IsCurrentLeader() {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		if r.election != nil && msg.LeaderTerm > 0 {
-			r.election.AdoptTermIfHigher(msg.LeaderTerm)
-		}
-		if r.election != nil && msg.LeaderTerm > 0 && msg.LeaderTerm < r.election.GetCurrentTerm() {
-			http.Error(w, "stale term", http.StatusConflict)
-			return
-		}
-		last := getLastAppliedLogID()
-		if msg.LogID <= last {
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]interface{}{"status": "ok", "duplicate": true})
-			return
-		}
-		if msg.LogID > last+1 {
-			for i := 0; i < 80; i++ {
-				r.PullCatchupFromLeader()
-				last = getLastAppliedLogID()
-				if msg.LogID <= last {
-					w.Header().Set("Content-Type", "application/json")
-					json.NewEncoder(w).Encode(map[string]interface{}{"status": "ok", "duplicate": true})
-					return
-				}
-				if msg.LogID == last+1 {
-					break
-				}
-				time.Sleep(50 * time.Millisecond)
-			}
-			last = getLastAppliedLogID()
-			if msg.LogID > last+1 {
-				log.Printf("[%s] Log gap after catch-up: have %d need %d", r.nodeID, last, msg.LogID)
-				go r.PullCatchupFromLeader()
-				http.Error(w, "gap", http.StatusServiceUnavailable)
-				return
-			}
-		}
-		if err := ApplyLogEntry(msg.Operation, msg.Table, msg.Data); err != nil {
-			log.Printf("[%s] Apply log_id=%d failed: %v", r.nodeID, msg.LogID, err)
-			http.Error(w, "apply failed", http.StatusInternalServerError)
-			return
-		}
-		mirrorReplicationLog(msg.LogID, string(msg.Operation), msg.Table, msg.Data)
-		if err := setLastAppliedLogID(msg.LogID); err != nil {
-			log.Printf("[%s] set last applied: %v", r.nodeID, err)
-		}
-		log.Printf("[%s] [FOLLOWER] PASSIVE-REPL: applied log_id=%d %s on %s (received from leader's replication log)", r.nodeID, msg.LogID, msg.Operation, msg.Table)
-
-	case "HEARTBEAT":
-		if r.election != nil && msg.LeaderTerm > 0 {
-			r.election.AdoptTermIfHigher(msg.LeaderTerm)
-		}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
-}
-
-type CatchupEntry struct {
-	ID        int64  `json:"id"`
-	OpType    string `json:"op_type"`
-	TableName string `json:"table_name"`
-	Payload   string `json:"payload"`
-}
-
-func HandleCatchup(w http.ResponseWriter, req *http.Request) {
-	rs := GetReplicationService()
-	if rs == nil {
-		http.Error(w, "replication unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	afterStr := req.URL.Query().Get("after_id")
-	limitStr := req.URL.Query().Get("limit")
-	var afterID int64
-	if afterStr != "" {
-		afterID, _ = strconv.ParseInt(afterStr, 10, 64)
-	}
-	limit := 500
-	if limitStr != "" {
-		if v, err := strconv.Atoi(limitStr); err == nil && v > 0 && v <= 2000 {
-			limit = v
-		}
-	}
-	rows, err := fetchLogEntriesAfter(afterID, limit)
-	if err != nil {
-		http.Error(w, "query failed", http.StatusInternalServerError)
-		return
-	}
-	out := make([]CatchupEntry, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, CatchupEntry{
-			ID:        row.ID,
-			OpType:    row.OpType,
-			TableName: row.EntityTable,
-			Payload:   row.Payload,
-		})
-	}
-	lt := int64(0)
-	if rs.election != nil {
-		lt = rs.election.GetCurrentTerm()
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"leader_term": lt,
-		"entries":     out,
-	})
-}
-
-func (r *ReplicationService) fetchPeerLastApplied(addr string) (int64, error) {
-	client, err := notflixrpc.DialRPC(addr)
-	if err != nil {
-		return 0, err
-	}
-	defer client.Close()
-
-	var status notflixrpc.Status
-	err = client.Call("Replication.GetStatus", struct{}{}, &status)
-	if err != nil {
-		return 0, err
-	}
-	return status.LastAppliedID, nil
-}
-
 func (r *ReplicationService) findPeerWithMaxLog() (bestAddr string, maxLog int64) {
 	r.mu.RLock()
 	httpNodes := append([]string(nil), r.clusterNodes...)
@@ -599,6 +446,21 @@ func (r *ReplicationService) findPeerWithMaxLog() (bestAddr string, maxLog int64
 		}
 	}
 	return bestAddr, maxLog
+}
+
+func (r *ReplicationService) fetchPeerLastApplied(addr string) (int64, error) {
+	client, err := notflixrpc.DialRPC(addr)
+	if err != nil {
+		return 0, err
+	}
+	defer client.Close()
+
+	var status notflixrpc.Status
+	err = client.Call("Replication.GetStatus", struct{}{}, &status)
+	if err != nil {
+		return 0, err
+	}
+	return status.LastAppliedID, nil
 }
 
 func (r *ReplicationService) pullCatchupFromPeer(peerAddr string) int {
@@ -756,42 +618,6 @@ func (r *ReplicationService) GetCircuitBreakerStatus() map[string]string {
 		}
 	}
 	return result
-}
-
-type ReplicationStatus struct {
-	NodeID           string            `json:"node_id"`
-	Address          string            `json:"address"`
-	OutboxSize       int               `json:"outbox_size"`
-	LastAppliedLogID int64             `json:"last_applied_log_id"`
-	CircuitBreakers  map[string]string `json:"circuit_breakers"`
-	QuorumAcks       int               `json:"quorum_acks"`
-	QuorumRequired   int               `json:"quorum_required"`
-}
-
-func GetReplicationStatus(w http.ResponseWriter, req *http.Request) {
-	rs := GetReplicationService()
-	if rs == nil {
-		http.Error(w, "Replication service not initialized", http.StatusServiceUnavailable)
-		return
-	}
-
-	rs.mu.RLock()
-	qAcks := rs.lastQuorumAcks
-	qReq := rs.lastQuorumRequired
-	rs.mu.RUnlock()
-
-	status := ReplicationStatus{
-		NodeID:           rs.nodeID,
-		Address:          rs.address,
-		OutboxSize:       rs.GetOutboxSize(),
-		LastAppliedLogID: getLastAppliedLogID(),
-		CircuitBreakers:  rs.GetCircuitBreakerStatus(),
-		QuorumAcks:       qAcks,
-		QuorumRequired:   qReq,
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(status)
 }
 
 func getEnv(key, defaultValue string) string {
