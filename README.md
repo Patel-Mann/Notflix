@@ -8,6 +8,7 @@ git clone https://codeberg.org/mannpatel/Notflix.git
 ## Frontend
 ```bash
 cd frontend
+npm install
 npm run dev -- --host
 ```
 ## Proxy
@@ -23,19 +24,14 @@ cd backend
 ./start-cluster.sh
 ./stop-cluster.sh
 
-# Manual
-
-NODE_ID=node-1
-NODE_ADDR=100.104.234.27:8080 PORT=:8080 
-RPC_PORT=:18080 DB_PATH="./notflix.db" 
-CLUSTER_NODES="100.104.234.27:8080,100.125.5.93:8081,100.111.211.33:8082" 
-RPC_NODES="100.104.234.27:18080,100.125.5.93:18081,100.111.211.33:18082" 
-ELECTION_ENABLED=true go run .
-
-```
-
-## Replication APIs
-```bash
-curl http://localhost:8081/cluster/info
-curl http://localhost:8080/replication/status
+# Seperate nodes
+ELECTION_ENABLED=true \
+CLUSTER_NODES="<List_of_all_Nodes_as_<IP_address:RPC_Port>>" \
+RPC_NODES="<List_of_all_Nodes_as_<IP_address:Port>>" \
+NODE_ID=node-<ID> \
+NODE_ADDR=<Node-IP-Address:Port> \
+PORT=:<Port> \
+RPC_PORT=:<RPC_port> \
+DB_PATH="./notflix.db" \
+go run .
 ```
