@@ -36,7 +36,7 @@ export RPC_NODES=$RPC_NODES
     export NODE_ADDR=127.0.0.1:8080
     export PORT=:8080
     export RPC_PORT=:18080
-    export DB_PATH="$(pwd)/sqlite-data/node-8080.db"
+    export DB_PATH="$(pwd)/node-8080.db"
     echo "Starting node-1 on :8080 (RPC on :18080)"
     exec go run .
 ) &
@@ -50,7 +50,7 @@ sleep 3
     export NODE_ADDR=127.0.0.1:8081
     export PORT=:8081
     export RPC_PORT=:18081
-    export DB_PATH="$(pwd)/sqlite-data/node-8081.db"
+    export DB_PATH="$(pwd)/node-8081.db"
     echo "Starting node-2 on :8081 (RPC on :18081)"
     exec go run .
 ) &
@@ -64,7 +64,7 @@ sleep 3
     export NODE_ADDR=127.0.0.1:8082
     export PORT=:8082
     export RPC_PORT=:18082
-    export DB_PATH="$(pwd)/sqlite-data/node-8082.db"
+    export DB_PATH="$(pwd)/node-8082.db"
     echo "Starting node-3 on :8082 (RPC on :18082)"
     exec go run .
 ) &
@@ -78,7 +78,7 @@ sleep 3
     export NODE_ADDR=127.0.0.1:8083
     export PORT=:8083
     export RPC_PORT=:18083
-    export DB_PATH="$(pwd)/sqlite-data/node-8083.db"
+    export DB_PATH="$(pwd)/node-8083.db"
     echo "Starting node-4 on :8083 (RPC on :18083)"
     exec go run .
 ) &
