@@ -14,6 +14,9 @@ npm run dev -- --host
 ## Proxy
 ```bash
 cd proxy
+
+MODE=REMOTE \                                               # Required for remote mode
+BACKEND_NODES="<List_of_all_Nodes_as_<IP_address:Port>>" \    # Required in REMOTE mode
 go run main.go
 ```
 ## Backend
