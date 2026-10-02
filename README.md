@@ -4,7 +4,7 @@ This is a simple **Streaming** only platform, we don't have nor will ever suppor
 
 ## Install
 ```
-git clone https://codeberg.org/mannpatel/Notflix.git
+git clone https://github.com/patel-mann/Notflix.git
 ```
 
 ## Frontend
